@@ -1,12 +1,14 @@
 # Status
 
-## 現在地（2026-06-16）
+## 現在地（2026-12-24）
 
 - Bootstrap Issue: #1（永続 open）
 - Context Hub Issue: #2（永続 open）
 - 現在地: 共通イベントフィードと command center 化を main に反映済み。
 - 基盤更新:
-  - PR #217 で `quickActivity` 導線とサイドパネル回帰を Playwright 常設化。
+  - 履歴リンクは回線の内部参照を使い、取り込み時に ID の重なりを整え、入力途中の下書きを保持するよう整理。
+  - カスタム活動種別は日本語の変換を確定する Enter では追加しない。`react-router` は 7.18.8。
+  - PR #217 で履歴導線とサイドパネル回帰を Playwright 常設化。
   - PR #218 で `@types/node` patch を吸収。
   - PR #219 で Vite 8 / plugin-react 6 へ更新。
   - PR #221 で React Router 7 移行調査を完了。
@@ -42,13 +44,13 @@
 - `Hopping Health` で `安全離脱 / 期限警告 / 実績不足` の 3 リングを表示
 - `Actionable Alerts` を `Critical / Warning / Watch` のアコーディオンで整理
 - `Actionable Alerts` は共通イベントフィード由来で、`安全離脱 / 期限警告 / 実績不足` の3分類を維持したまま並べ替えている
-- `Actionable Alerts` から `履歴で記録` で `HistoryPage` へ飛び、`quickActivity` と `historyIntent` を受けた文脈カードを表示できる
+- `Actionable Alerts` から `履歴で記録` で `HistoryPage` へ飛び、`quickActivityLineId` と `historyIntent` を受けた文脈カードを表示できる
 - `HistoryPage` に `今後のイベント` の月別 read-only 一覧を追加し、共通イベントフィードを calendar 前段として確認できるようにした
 - 契約終了が近い回線アラート（30日以内）
 - 今後のアクション予定（予定日が60日以内または超過の利用中 / 解約予定回線）
 - 番号・無料オプション期限アラート（MNP予約番号期限 / 無料オプション期限が3日以内または超過の利用中 / 解約予定回線）
 - 特典期限アラート（未受取かつ受取期限日が30日以内または超過の特典）
-- 長期未活動の回線カード（90日基準）＋「活動を記録」クイックリンク（`/lines/history?quickActivity=<phone>`）
+- 長期未活動の回線カード（90日基準）＋「活動を記録」クイックリンク（`/lines/history?quickActivityLineId=<id>`）
 - 名義が複数あるときだけ表示される `名義別サマリー`
 - `BenefitRecord` ベースの概算 `収支サマリー`
 - `収支サマリー` から、受取済み特典がある回線一覧と `/lines?openDraft=<id>&focusSection=benefits` で該当回線を直接開く導線を表示
@@ -72,15 +74,15 @@
 - `利用中` / `解約予定` の回線に、180日以内の `通 / 話 / S` 利用実績バッジを表示
 - `lineType === 光回線` のときだけ、移行種別 / ISP 名 / 工事費関連を構造化して保存・表示
 - 光回線の詳細に `残債解消予定日` と `概算残債` を表示
-- 行ボタンから「活動を記録」→ `/lines/history?quickActivity=<phone>` へ遷移
+- 行ボタンから「活動を記録」→ `/lines/history?quickActivityLineId=<id>` へ遷移
 - データ 0 件時の空状態ガイド（回線フォーム / 確認用サンプルデータ投入 / バックアップ復元 / 履歴ページ）
 
 ### 契約履歴・活動ログ (`/lines/history`)
 - 履歴 CRUD / 複数活動ログ / タイムライン（PR #120 でページ分離）
-- `?quickActivity=<phone>` で履歴フォームを自動セット
+- `?quickActivityLineId=<id>` で履歴フォームを自動セット（旧形式は読み込み時に置き換え）
 - 電話番号に一致する主台帳候補 / 直近履歴候補のワンタップ反映
 - 上部の `履歴の要点` / `クイック操作` 帯で、フォーム / タイムライン / 入出力をすばやく切り替えられる
-- Dashboard からの `historyIntent` / `quickActivity` を受け取ると、開いている文脈を上部で確認できる
+- Dashboard からの `historyIntent` / `quickActivityLineId` を受け取ると、開いている文脈を上部で確認できる
 - 活動種別のクイック選択ボタン（頻出種別 + 定義済み種別）
 - 活動種別に応じた活動メモ候補（種別別の頻出文言 + fallback 候補）
 - 活動メモのクイック候補（固定候補 + この種別でよく使う文言 + 追加した候補 + 定型候補 + 最近使った文言 + 非表示候補）

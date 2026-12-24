@@ -47,7 +47,7 @@ async function createHistoryEntry(page: Page, lineName: string, phoneNumber: str
   const draftRow = page.locator('li', { hasText: lineName }).first();
   await draftRow.getByRole('button', { name: '活動を記録' }).click();
 
-  await expect(page).toHaveURL(/\/lines\/history\?quickActivity=/);
+  await expect(page).toHaveURL(/\/lines\/history\?quickActivityLineId=/);
   await expect(page.getByLabel('電話番号 *')).toHaveValue(phoneNumber);
   await page.getByLabel('契約開始日 *').fill('2025-01-01');
   await page.locator('article#history-form label:has-text("活動種別") select').selectOption('利用実績確認');
@@ -785,7 +785,7 @@ for (const viewport of viewports) {
       await expect(page.getByText(lineName)).toBeVisible();
       await expect(page.locator('.card', { has: page.getByRole('heading', { name: '保存済み回線' }) }).locator('.card__header .badge')).toHaveText('1件');
       await page.locator('li', { hasText: lineName }).first().getByRole('button', { name: '活動を記録' }).click();
-      await expect(page).toHaveURL(/\/lines\/history\?quickActivity=/);
+      await expect(page).toHaveURL(/\/lines\/history\?quickActivityLineId=/);
       await expect(page.getByLabel('電話番号 *')).toHaveValue(phoneNumber);
 
       await page.goto('/lines');
@@ -831,7 +831,7 @@ for (const viewport of viewports) {
 
       await page.goto('/lines');
       await page.locator('li', { hasText: lineName }).first().getByRole('button', { name: '活動を記録' }).click();
-      await expect(page).toHaveURL(/\/lines\/history\?quickActivity=/);
+      await expect(page).toHaveURL(/\/lines\/history\?quickActivityLineId=/);
       await expect(page.getByLabel('電話番号 *')).toHaveValue(phoneNumber);
       await page.getByLabel('契約開始日 *').fill('2025-01-01');
       await page.locator('article#history-form label:has-text("活動種別") select').selectOption('利用実績確認');

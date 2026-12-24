@@ -180,7 +180,7 @@ function getNotificationReasonLabelFromParam(value: string | null): Notification
     return 'all';
   }
 
-  if (value in notificationReasonParamMap) {
+  if (Object.prototype.hasOwnProperty.call(notificationReasonParamMap, value)) {
     return notificationReasonParamMap[value as NotificationReasonParam];
   }
 
@@ -1101,7 +1101,7 @@ export function LinesPage(): ReactElement {
 
   function handleQuickActivityLog(draft: LineDraft): void {
     if (!draft.phoneNumber) return;
-    void navigate(buildHistoryLink(draft.phoneNumber));
+    void navigate(buildHistoryLink(draft.id));
   }
 
   function handleDelete(draftId: string): void {

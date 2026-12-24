@@ -8,7 +8,7 @@ import {
   parseReviewDate,
   startOfDay,
 } from './lineAnalytics';
-import { normalizePhoneNumber, type LineDraft } from './lineDrafts';
+import { type LineDraft } from './lineDrafts';
 import type { LineHistoryEntry } from './lineHistory';
 
 export type EventSeverity = 'critical' | 'warning' | 'watch';
@@ -178,10 +178,9 @@ function buildUsagePriorityLink(kind: UsagePriorityKind): string {
   return `/lines?${params.toString()}`;
 }
 
-export function buildHistoryLink(phoneNumber: string, kind?: LineEvent['kind']): string {
-  const normalizedPhoneNumber = normalizePhoneNumber(phoneNumber);
+export function buildHistoryLink(lineId: string, kind?: LineEvent['kind']): string {
   const params = new URLSearchParams({
-    quickActivity: normalizedPhoneNumber || phoneNumber,
+    quickActivityLineId: lineId,
   });
   if (kind) {
     params.set('historyIntent', kind);
@@ -556,7 +555,7 @@ export function buildLineEventFeed(
           dueDateIso: null,
           dueDateLabel: null,
           to: draft.phoneNumber
-            ? buildHistoryLink(draft.phoneNumber, 'inactiveLine')
+            ? buildHistoryLink(draft.id, 'inactiveLine')
             : '/lines?sort=latestActivityAsc',
           ctaLabel: draft.phoneNumber ? '活動を記録' : '履歴を確認',
           sortKey: 9999,
@@ -583,7 +582,7 @@ export function buildLineEventFeed(
               dueDateIso: formatDateIso(latestActivityDateObj),
               dueDateLabel: formatDateLabel(latestActivityDateObj),
               to: draft.phoneNumber
-                ? buildHistoryLink(draft.phoneNumber, 'inactiveLine')
+                ? buildHistoryLink(draft.id, 'inactiveLine')
                 : '/lines?sort=latestActivityAsc',
               ctaLabel: draft.phoneNumber ? '活動を記録' : '履歴を確認',
               sortKey: daysSinceActivity,

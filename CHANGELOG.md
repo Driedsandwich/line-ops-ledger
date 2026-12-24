@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.15 (2026-12-24)
+- Fix: 履歴リンクは回線の内部参照を使い、旧形式のリンクは読み込み時に新しい鍵へ置き換える
+- Fix: 活動種別・履歴文脈・通知理由の候補参照を自前キーに限定する
+- Fix: 主台帳・履歴・子項目の取り込み時に ID の重なりを整える
+- Fix: 入力途中の履歴下書きをクイック記録のリンクで保持し、切り替え操作を追加する
+- Fix: カスタム活動種別の入力欄で、日本語の変換を確定する Enter では追加せず、確定後の Enter で追加する
+- Chore: `react-router` を 7.18.8 へ更新する
+- Test: `tests/sidepanel-check.spec.ts` を 45 ケースへ拡張し、回線参照・旧リンク置換・ID 整列・下書き保持・変換中の Enter を固定
+- Docs: `docs/02_runbook.md` / `docs/03_status.md` を現在の導線と確認手順に同期
+- Stability: `npm run check` / `npm run build` / `npm run test:sidepanel` / `npm run test:e2e` を再実行
+
 ## 1.0.14 (2026-06-10)
 - Fix: `HistoryPage` の `quickActivity` 受け口を厳密化し、`quickActivity` が `090-1111-2222` のような整形済みでも `09011112222` の主台帳下書きと一致するよう、受け側の電話番号照合を正規化して統一
 - Test: `tests/sidepanel-check.spec.ts` に「未整形ローカルストレージ番号照合ケース」を追加し、`npm run test:sidepanel` を 29 ケースで常設化

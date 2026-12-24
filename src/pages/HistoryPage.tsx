@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { lineDraftStore, normalizePhoneNumber, type LineDraft } from '../lib/lineDrafts';
 import { buildLineEventFeed, groupLineEventsByMonth, type LineEvent, type LineEventMonthGroup } from '../lib/lineEvents';
 import {
@@ -358,7 +358,7 @@ function getTypeSpecificActivityMemoQuickPicks(
 
   return [...new Set([
     ...(memoQuickPickIndex.get(normalized) ?? []),
-    ...(ACTIVITY_MEMO_FALLBACK_BY_TYPE[normalized] ?? []),
+    ...(Object.prototype.hasOwnProperty.call(ACTIVITY_MEMO_FALLBACK_BY_TYPE, normalized) ? ACTIVITY_MEMO_FALLBACK_BY_TYPE[normalized] : []),
   ])].slice(0, ACTIVITY_MEMO_TYPE_QUICK_PICK_LIMIT);
 }
 
@@ -734,6 +734,7 @@ function isLineHistoryFormEmpty(form: LineHistoryFormState): boolean {
 export function HistoryPage(): ReactElement {
   const restoredHistoryFormDraft = useMemo(() => loadHistoryFormDraft(), []);
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const [drafts, setDrafts] = useState<LineDraft[]>(() => lineDraftStore.load());
   const [lineHistoryEntries, setLineHistoryEntries] = useState<LineHistoryEntry[]>(() => lineHistoryStore.load());
   const [lineHistoryForm, setLineHistoryForm] = useState<LineHistoryFormState>(() =>
@@ -754,6 +755,9 @@ export function HistoryPage(): ReactElement {
   );
   const [editingHistoryId, setEditingHistoryId] = useState<string | null>(() => restoredHistoryFormDraft?.editingHistoryId ?? null);
   const [showRestoredDraftActions, setShowRestoredDraftActions] = useState(false);
+  const [pendingQuickActivityDraft, setPendingQuickActivityDraft] = useState<LineDraft | null>(null);
+  const autoFilledQuickActivityRef = useRef(false);
+  const handledQuickActivityRef = useRef<string | null>(null);
   const [timelineWindow, setTimelineWindow] = useState<TimelineWindowKey>('6m');
   const [timelineViewMode, setTimelineViewMode] = useState<TimelineViewMode>('all');
   const [timelinePhoneFilter, setTimelinePhoneFilter] = useState<string[] | null>(null);
@@ -796,23 +800,30 @@ export function HistoryPage(): ReactElement {
   const todayDateString = useMemo(() => formatDateInputValue(today), [today]);
   const quickActivityParam = searchParams.get('quickActivity');
   const normalizedQuickActivityParam = quickActivityParam ? normalizePhoneNumber(quickActivityParam) : null;
+  const quickActivityLineIdParam = searchParams.get('quickActivityLineId');
   const isFirstRun = drafts.length === 0 && lineHistoryEntries.length === 0;
   const lineEvents = useMemo(() => buildLineEventFeed(drafts, lineHistoryEntries, today), [drafts, lineHistoryEntries, today]);
   const historyIntentParam = searchParams.get('historyIntent');
-  const historyIntent = historyIntentParam && historyIntentParam in HISTORY_INTENT_VIEW_MAP
+  const historyIntent = historyIntentParam && Object.prototype.hasOwnProperty.call(HISTORY_INTENT_VIEW_MAP, historyIntentParam)
     ? (historyIntentParam as HistoryIntentKind)
     : null;
   const historyIntentView = historyIntent ? HISTORY_INTENT_VIEW_MAP[historyIntent] : null;
   // URL パラメータから文脈を復元:
   // - historyIntent は既知キーのみバッジ文脈として採用
-  // - quickActivity は主台帳の番号一致時のみ quickActivityDraft を復元
+  // - quickActivityLineId は主台帳の内部 ID 一致時のみ quickActivityDraft を復元
+  // - 旧 quickActivity（電話番号）は読み込み時に新しい鍵へ置き換える
   const normalizeDraftPhone = (phoneNumber: string): string => normalizePhoneNumber(phoneNumber);
   const quickActivityDraft = useMemo(
-    () =>
-      normalizedQuickActivityParam
-        ? drafts.find((draft) => normalizeDraftPhone(draft.phoneNumber) === normalizedQuickActivityParam) ?? null
-        : null,
-    [drafts, normalizedQuickActivityParam],
+    () => {
+      if (quickActivityLineIdParam) {
+        return drafts.find((draft) => draft.id === quickActivityLineIdParam) ?? null;
+      }
+      if (normalizedQuickActivityParam) {
+        return drafts.find((draft) => normalizeDraftPhone(draft.phoneNumber) === normalizedQuickActivityParam) ?? null;
+      }
+      return null;
+    },
+    [drafts, normalizedQuickActivityParam, quickActivityLineIdParam],
   );
   const contextualHistoryEvents = useMemo(() => {
     if (!quickActivityDraft) {
@@ -981,35 +992,65 @@ export function HistoryPage(): ReactElement {
     }
   }
 
-  // quickActivity パラメータで電話番号が渡された場合フォームにセット
+  // 旧 quickActivity（電話番号）は新しい回線 ID の鍵へ置き換える
   useEffect(() => {
-    if (!normalizedQuickActivityParam) return;
-    const target = drafts.find((d) => normalizeDraftPhone(d.phoneNumber) === normalizedQuickActivityParam);
-    if (!target) return;
-    setShowRestoredDraftActions(false);
-    setEditingHistoryId(null);
-    setLineHistoryForm({
-      phoneNumber: target.phoneNumber,
-      carrier: target.carrier,
-      status: target.status === '利用中' || target.status === '解約予定' || target.status === '解約済み' || target.status === 'MNP転出済み' ? target.status : '利用中',
-      contractStartDate: target.contractStartDate,
-      contractEndDate: target.contractEndDate,
-      activityLogs: [createActivityLogFormState({ activityDate: formatDateInputValue(today) })],
-      memo: '',
-    });
+    if (!quickActivityParam) {
+      return;
+    }
+
+    const matched = normalizedQuickActivityParam
+      ? drafts.find((draft) => normalizeDraftPhone(draft.phoneNumber) === normalizedQuickActivityParam) ?? null
+      : null;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('quickActivity');
+    if (matched) {
+      nextParams.set('quickActivityLineId', matched.id);
+    }
+    const nextSearch = nextParams.toString();
+    navigate(
+      { pathname: '/lines/history', search: nextSearch ? `?${nextSearch}` : '' },
+      { replace: true },
+    );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [normalizedQuickActivityParam, quickActivityDraft]);
+  }, [drafts, navigate, normalizedQuickActivityParam, quickActivityParam, searchParams]);
+
+  // quickActivityLineId パラメータで回線が指定された場合フォームにセット
+  useEffect(() => {
+    if (!quickActivityDraft) {
+      return;
+    }
+
+    const handleKey = quickActivityLineIdParam
+      ?? (normalizedQuickActivityParam ? `phone:${normalizedQuickActivityParam}` : null);
+    if (!handleKey || handledQuickActivityRef.current === handleKey) {
+      return;
+    }
+    handledQuickActivityRef.current = handleKey;
+
+    const hasDraft = editingHistoryId !== null || !isLineHistoryFormEmpty(lineHistoryForm);
+    if (hasDraft && !autoFilledQuickActivityRef.current) {
+      setPendingQuickActivityDraft(quickActivityDraft);
+      return;
+    }
+
+    applyQuickActivityTarget(quickActivityDraft);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickActivityDraft, quickActivityLineIdParam, normalizedQuickActivityParam]);
 
   useEffect(() => {
-    if (!restoredHistoryFormDraft || normalizedQuickActivityParam) {
+    if (!restoredHistoryFormDraft || normalizedQuickActivityParam || quickActivityLineIdParam) {
       return;
     }
 
     setShowRestoredDraftActions(true);
     setSuccessMessage('前回の履歴入力下書きを復元しました。');
-  }, [normalizedQuickActivityParam, restoredHistoryFormDraft]);
+  }, [normalizedQuickActivityParam, quickActivityLineIdParam, restoredHistoryFormDraft]);
 
   useEffect(() => {
+    if (autoFilledQuickActivityRef.current) {
+      return;
+    }
+
     if (!editingHistoryId && isLineHistoryFormEmpty(lineHistoryForm)) {
       clearHistoryFormDraft();
       return;
@@ -1025,7 +1066,7 @@ export function HistoryPage(): ReactElement {
         activityMemo: log.activityMemo,
       })),
     });
-  }, [editingHistoryId, lineHistoryForm, normalizedQuickActivityParam]);
+  }, [editingHistoryId, lineHistoryForm, normalizedQuickActivityParam, quickActivityLineIdParam]);
 
   function resetMessages(): void {
     setErrorMessage(null);
@@ -1200,11 +1241,34 @@ export function HistoryPage(): ReactElement {
     lineHistoryStore.save(nextEntries);
   }
 
+  function applyQuickActivityTarget(target: LineDraft): void {
+    setShowRestoredDraftActions(false);
+    setEditingHistoryId(null);
+    setPendingQuickActivityDraft(null);
+    autoFilledQuickActivityRef.current = true;
+    clearHistoryFormDraft();
+    setLineHistoryForm({
+      phoneNumber: target.phoneNumber,
+      carrier: target.carrier,
+      status: target.status === '利用中' || target.status === '解約予定' || target.status === '解約済み' || target.status === 'MNP転出済み' ? target.status : '利用中',
+      contractStartDate: target.contractStartDate,
+      contractEndDate: target.contractEndDate,
+      activityLogs: [createActivityLogFormState({ activityDate: formatDateInputValue(today) })],
+      memo: '',
+    });
+  }
+
+  function markHistoryFormEdited(): void {
+    autoFilledQuickActivityRef.current = false;
+  }
+
   function updateLineHistoryField<K extends keyof LineHistoryFormState>(key: K, value: LineHistoryFormState[K]): void {
+    markHistoryFormEdited();
     setLineHistoryForm((current) => ({ ...current, [key]: value }));
   }
 
   function updateActivityLogField(id: string, key: keyof LineHistoryActivityLogFormState, value: string): void {
+    markHistoryFormEdited();
     setLineHistoryForm((current) => ({
       ...current,
       activityLogs: current.activityLogs.map((log) =>
@@ -1214,6 +1278,7 @@ export function HistoryPage(): ReactElement {
   }
 
   function addActivityLogField(): void {
+    markHistoryFormEdited();
     setLineHistoryForm((current) => ({
       ...current,
       activityLogs: [...current.activityLogs, createActivityLogFormState()],
@@ -1221,6 +1286,7 @@ export function HistoryPage(): ReactElement {
   }
 
   function removeActivityLogField(id: string): void {
+    markHistoryFormEdited();
     setLineHistoryForm((current) => {
       const nextLogs = current.activityLogs.filter((log) => log.id !== id);
       return {
@@ -1231,10 +1297,12 @@ export function HistoryPage(): ReactElement {
   }
 
   function resetLineHistoryForm(): void {
+    autoFilledQuickActivityRef.current = false;
     clearHistoryFormDraft();
     setLineHistoryForm(initialLineHistoryFormState);
     setEditingHistoryId(null);
     setShowRestoredDraftActions(false);
+    setPendingQuickActivityDraft(null);
   }
 
   function handleDiscardRestoredHistoryDraft(): void {
@@ -1246,6 +1314,7 @@ export function HistoryPage(): ReactElement {
   function applyHistoryFormSuggestion(
     suggestion: HistoryFormDraftSuggestion | HistoryFormEntrySuggestion,
   ): void {
+    markHistoryFormEdited();
     setLineHistoryForm((current) => ({
       ...current,
       phoneNumber: normalizedPhoneNumber || current.phoneNumber,
@@ -1349,6 +1418,7 @@ export function HistoryPage(): ReactElement {
 
   function handleEditLineHistory(entry: LineHistoryEntry): void {
     resetMessages();
+    markHistoryFormEdited();
     setShowRestoredDraftActions(false);
     setEditingHistoryId(entry.id);
     setLineHistoryForm(toLineHistoryFormState(entry));
@@ -1794,6 +1864,25 @@ export function HistoryPage(): ReactElement {
                     <button type="button" className="button" onClick={handleDiscardRestoredHistoryDraft}>破棄して新規入力</button>
                   </div>
                 ) : null}
+              </div>
+            ) : null}
+            {pendingQuickActivityDraft ? (
+              <div className="notice field--full">
+                <p>入力途中の下書きがあります。クイック記録の回線に切り替えると、この下書きは置き換わります。</p>
+                <div className="button-row">
+                  <button
+                    type="button"
+                    className="button button--primary"
+                    onClick={() => {
+                      if (pendingQuickActivityDraft) {
+                        applyQuickActivityTarget(pendingQuickActivityDraft);
+                      }
+                    }}
+                  >
+                    この回線の記録に切り替える
+                  </button>
+                  <button type="button" className="button" onClick={() => setPendingQuickActivityDraft(null)}>下書きを残す</button>
+                </div>
               </div>
             ) : null}
             <div className="button-row field--full">

@@ -598,7 +598,13 @@ export function SettingsPage({ section }: { section: SettingsSectionKey }): Reac
               maxLength={ACTIVITY_TYPE_LABEL_MAX_LENGTH}
               placeholder="例: データ速度確認"
               onChange={(event) => setNewActivityType(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); handleAddActivityType(); } }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return;
+                // 日本語の変換を確定する Enter では追加しない（keyCode 229 は Safari の確定直後の Enter）
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                event.preventDefault();
+                handleAddActivityType();
+              }}
             />
           </div>
 
