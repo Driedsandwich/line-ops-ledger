@@ -170,6 +170,78 @@ function createId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `line_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function isValidRecordId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function normalizeRecordId(value: unknown): string {
+  return isValidRecordId(value) ? value.trim() : createId();
+}
+
+function createUniqueId(seen: Set<string>): string {
+  let id = createId();
+  while (seen.has(id)) {
+    id = createId();
+  }
+  return id;
+}
+
+function normalizeDraftCollection(inputs: unknown[]): { drafts: LineDraft[]; changed: boolean } {
+  const seenDraftIds = new Set<string>();
+  let changed = false;
+  const drafts: LineDraft[] = [];
+
+  for (const item of inputs) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+
+    const raw = item as Record<string, unknown>;
+    const rawIdValid = isValidRecordId(raw.id);
+    const rawBenefits = Array.isArray(raw.benefits) ? raw.benefits : [];
+    if (
+      rawBenefits.some(
+        (benefit) =>
+          benefit
+          && typeof benefit === 'object'
+          && !isValidRecordId((benefit as Record<string, unknown>).id),
+      )
+    ) {
+      changed = true;
+    }
+
+    const normalized = normalizeLineDraft(
+      item as Partial<LineDraft> & { lineName: string; carrier: string },
+    );
+    if (!normalized) {
+      continue;
+    }
+
+    if (!rawIdValid || seenDraftIds.has(normalized.id)) {
+      normalized.id = createUniqueId(seenDraftIds);
+      changed = true;
+    }
+    seenDraftIds.add(normalized.id);
+
+    const seenBenefitIds = new Set<string>();
+    normalized.benefits = normalized.benefits.map((benefit) => {
+      if (seenBenefitIds.has(benefit.id)) {
+        changed = true;
+        const nextBenefit = { ...benefit, id: createUniqueId(seenBenefitIds) };
+        seenBenefitIds.add(nextBenefit.id);
+        return nextBenefit;
+      }
+
+      seenBenefitIds.add(benefit.id);
+      return benefit;
+    });
+
+    drafts.push(normalized);
+  }
+
+  return { drafts, changed };
+}
+
 function formatLocalDateInputValue(value: Date): string {
   const year = value.getFullYear();
   const month = String(value.getMonth() + 1).padStart(2, '0');
@@ -288,7 +360,7 @@ function normalizeLineDraft(input: NormalizableLineDraftInput): LineDraft | null
   }
 
   return {
-    id: input.id ?? createId(),
+    id: normalizeRecordId((input as { id?: unknown }).id),
     lineName,
     carrier,
     lineType,
@@ -360,7 +432,7 @@ function normalizeBenefitRecord(input: BenefitRecordInput | BenefitRecord): Bene
   }
 
   return {
-    id: input.id ?? createId(),
+    id: normalizeRecordId((input as { id?: unknown }).id),
     benefitType,
     amount,
     deadlineDate,
@@ -395,7 +467,7 @@ function writeEnvelope(drafts: LineDraft[]): void {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(createEnvelope(drafts)));
 }
 
-function parseStoredDrafts(raw: string | null): { drafts: LineDraft[]; info: LineDraftStorageInfo } {
+function parseStoredDrafts(raw: string | null): { drafts: LineDraft[]; info: LineDraftStorageInfo; needsWrite: boolean } {
   if (!raw) {
     return {
       drafts: [],
@@ -405,6 +477,7 @@ function parseStoredDrafts(raw: string | null): { drafts: LineDraft[]; info: Lin
         updatedAt: null,
         format: 'empty',
       },
+      needsWrite: false,
     };
   }
 
@@ -412,40 +485,33 @@ function parseStoredDrafts(raw: string | null): { drafts: LineDraft[]; info: Lin
     const parsed = JSON.parse(raw) as unknown;
 
     if (Array.isArray(parsed)) {
-      const drafts = parsed
-        .map((item) => {
-          if (!item || typeof item !== 'object') {
-            return null;
-          }
-          return normalizeLineDraft(item as Partial<LineDraft> & { lineName: string; carrier: string });
-        })
-        .filter((item): item is LineDraft => Boolean(item));
+      const collection = normalizeDraftCollection(parsed);
 
       return {
-        drafts,
+        drafts: collection.drafts,
         info: {
           schemaVersion: null,
-          itemCount: drafts.length,
+          itemCount: collection.drafts.length,
           updatedAt: null,
           format: 'legacy-array',
         },
+        needsWrite: collection.changed,
       };
     }
 
     if (parsed && typeof parsed === 'object' && Array.isArray((parsed as LineDraftEnvelope).items)) {
       const envelope = parsed as LineDraftEnvelope;
-      const drafts = envelope.items
-        .map((item) => normalizeLineDraft(item))
-        .filter((item): item is LineDraft => Boolean(item));
+      const collection = normalizeDraftCollection(envelope.items);
 
       return {
-        drafts,
+        drafts: collection.drafts,
         info: {
           schemaVersion: typeof envelope.schemaVersion === 'number' ? envelope.schemaVersion : null,
-          itemCount: drafts.length,
+          itemCount: collection.drafts.length,
           updatedAt: typeof envelope.updatedAt === 'string' ? envelope.updatedAt : null,
           format: 'versioned-envelope',
         },
+        needsWrite: collection.changed,
       };
     }
   } catch {
@@ -457,6 +523,7 @@ function parseStoredDrafts(raw: string | null): { drafts: LineDraft[]; info: Lin
         updatedAt: null,
         format: 'invalid-data',
       },
+      needsWrite: false,
     };
   }
 
@@ -468,12 +535,17 @@ function parseStoredDrafts(raw: string | null): { drafts: LineDraft[]; info: Lin
       updatedAt: null,
       format: 'invalid-data',
     },
+    needsWrite: false,
   };
 }
 
 class LocalStorageLineDraftStore implements LineDraftStore {
   load(): LineDraft[] {
-    return parseStoredDrafts(readRawStorage()).drafts;
+    const parsed = parseStoredDrafts(readRawStorage());
+    if (parsed.needsWrite) {
+      writeEnvelope(parsed.drafts);
+    }
+    return parsed.drafts;
   }
 
   save(drafts: LineDraft[]): void {
@@ -482,7 +554,11 @@ class LocalStorageLineDraftStore implements LineDraftStore {
 
   ensureCurrentVersion(): void {
     const parsed = parseStoredDrafts(readRawStorage());
-    if (parsed.info.format !== 'versioned-envelope' || parsed.info.schemaVersion !== CURRENT_LINE_DRAFT_SCHEMA_VERSION) {
+    if (
+      parsed.needsWrite
+      || parsed.info.format !== 'versioned-envelope'
+      || parsed.info.schemaVersion !== CURRENT_LINE_DRAFT_SCHEMA_VERSION
+    ) {
       writeEnvelope(parsed.drafts);
     }
   }
@@ -508,24 +584,16 @@ class LocalStorageLineDraftStore implements LineDraftStore {
       throw new Error('JSON バックアップの形式が不正です。');
     }
 
-    let drafts: LineDraft[] = [];
+    let items: unknown[] = [];
     if (Array.isArray(parsed)) {
-      drafts = parsed
-        .map((item) => {
-          if (!item || typeof item !== 'object') {
-            return null;
-          }
-          return normalizeLineDraft(item as Partial<LineDraft> & { lineName: string; carrier: string });
-        })
-        .filter((item): item is LineDraft => Boolean(item));
+      items = parsed;
     } else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as LineDraftEnvelope).items)) {
-      drafts = (parsed as LineDraftEnvelope).items
-        .map((item) => normalizeLineDraft(item))
-        .filter((item): item is LineDraft => Boolean(item));
+      items = (parsed as LineDraftEnvelope).items;
     } else {
       throw new Error('JSON バックアップの形式が不正です。');
     }
 
+    const { drafts } = normalizeDraftCollection(items);
     writeEnvelope(drafts);
     return { importedCount: drafts.length };
   }

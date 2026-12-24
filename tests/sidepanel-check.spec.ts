@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 
 const routes = ['/', '/lines', '/lines/history', '/settings/storage', '/settings/backup', '/settings/notifications', '/settings/activity-types'];
@@ -467,4 +469,372 @@ test('history page without deep-link parameters does not show context card even 
 
   await expect(page.locator('h3:has-text("開いている文脈")')).toHaveCount(0);
   await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('');
+});
+
+async function readStoredItems(page: Page, key: string): Promise<Array<Record<string, unknown>>> {
+  return page.evaluate((storageKey) => {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) {
+      return [];
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed as Array<Record<string, unknown>>;
+    }
+    if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)) {
+      return (parsed as { items: Array<Record<string, unknown>> }).items;
+    }
+    return [];
+  }, key);
+}
+
+function searchOf(page: Page): URLSearchParams {
+  return new URL(page.url()).searchParams;
+}
+
+test('lines quick activity link uses a line reference without phone digits', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/');
+  await seedDraftLocalStorage(page);
+
+  await page.goto('/lines');
+  await page.locator('li', { hasText: '導線テスト回線' }).first().getByRole('button', { name: '活動を記録' }).click();
+
+  await expect(page).toHaveURL(/quickActivityLineId=draft-test-1/);
+  const params = searchOf(page);
+  expect(params.get('quickActivityLineId')).toBe('draft-test-1');
+  expect(params.has('quickActivity')).toBe(false);
+  expect(page.url()).not.toContain('09011112222');
+  expect(page.url()).not.toContain('090-1111-2222');
+  await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('09011112222');
+});
+
+test('dashboard quick activity link uses a line reference without phone digits', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/');
+  await page.evaluate(() => window.localStorage.clear());
+  await page.reload();
+  await page.getByRole('button', { name: '確認用サンプルデータを読み込む' }).click();
+  await expect(page.getByText(/確認用サンプルデータを読み込みました/)).toBeVisible();
+
+  const historyLink = page.locator('section[aria-label="Actionable Alerts"] a', { hasText: '履歴で記録' }).first();
+  await expect(historyLink).toBeVisible();
+  await historyLink.click();
+
+  await expect(page).toHaveURL(/quickActivityLineId=/);
+  const params = searchOf(page);
+  expect(params.has('quickActivity')).toBe(false);
+  expect(params.get('quickActivityLineId')).toBeTruthy();
+  expect(page.url()).not.toContain('quickActivity=');
+  const phoneInput = page.locator('input[placeholder="例: 09012345678"]');
+  await expect(phoneInput).toHaveValue(/^\d{10,11}$/);
+  const phone = await phoneInput.inputValue();
+  expect(new URL(page.url()).search).not.toContain(phone);
+});
+
+test('legacy quickActivity link is replaced with a line reference and drops phone digits', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/');
+  await seedDraftLocalStorage(page);
+
+  await page.goto('/lines/history?quickActivity=090-1111-2222&historyIntent=safeExit', { waitUntil: 'domcontentloaded' });
+
+  await expect.poll(() => searchOf(page).get('quickActivityLineId')).toBe('draft-test-1');
+  const params = searchOf(page);
+  expect(params.has('quickActivity')).toBe(false);
+  expect(params.get('historyIntent')).toBe('safeExit');
+  expect(page.url()).not.toContain('09011112222');
+  expect(page.url()).not.toContain('090-1111-2222');
+  await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('09011112222');
+});
+
+test('legacy quickActivity link without a match is replaced and keeps other context', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/');
+  await seedDraftLocalStorage(page);
+
+  await page.goto('/lines/history?quickActivity=090-9999-0000&historyIntent=plannedAction', { waitUntil: 'domcontentloaded' });
+
+  await expect.poll(() => searchOf(page).has('quickActivity')).toBe(false);
+  const params = searchOf(page);
+  expect(params.has('quickActivityLineId')).toBe(false);
+  expect(params.get('historyIntent')).toBe('plannedAction');
+  expect(page.url()).not.toContain('09099990000');
+  expect(page.url()).not.toContain('090-9999-0000');
+  await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('');
+  await expect(
+    page.locator('h3:has-text("開いている文脈")').locator('..').locator('span.badge', { hasText: '今後のアクション' }),
+  ).toBeVisible();
+});
+
+test('draft without an id keeps the same id from lines to history', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/');
+  await page.evaluate((key) => {
+    window.localStorage.setItem(key, JSON.stringify([
+      {
+        lineName: 'IDなし回線',
+        carrier: 'docomo',
+        lineType: '音声SIM',
+        phoneNumber: '090-1111-2222',
+        status: '利用中',
+      },
+    ]));
+  }, draftStorageKey);
+
+  await page.goto('/lines');
+  await expect(page.locator('li', { hasText: 'IDなし回線' })).toBeVisible();
+  const firstId = (await readStoredItems(page, draftStorageKey))[0]?.id;
+  expect(typeof firstId).toBe('string');
+  expect(String(firstId).length).toBeGreaterThan(0);
+
+  await page.reload();
+  const secondId = (await readStoredItems(page, draftStorageKey))[0]?.id;
+  expect(secondId).toBe(firstId);
+
+  await page.locator('li', { hasText: 'IDなし回線' }).first().getByRole('button', { name: '活動を記録' }).click();
+  await expect.poll(() => searchOf(page).get('quickActivityLineId')).toBe(firstId);
+  await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('09011112222');
+});
+
+test('historyIntent constructor falls back to the default context', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/lines/history?historyIntent=constructor', { waitUntil: 'domcontentloaded' });
+
+  await expect(page.locator('h3:has-text("開いている文脈")')).toHaveCount(0);
+  await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('');
+});
+
+test('editing a history entry with a special activity type keeps the form usable', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/');
+  await page.evaluate((key) => {
+    window.localStorage.setItem(key, JSON.stringify([
+      {
+        id: 'history-special-type',
+        phoneNumber: '09011112222',
+        carrier: 'docomo',
+        status: '利用中',
+        contractStartDate: '2025-01-01',
+        activityLogs: [
+          {
+            id: 'activity-special-type',
+            activityDate: '2026-06-10',
+            activityType: 'constructor',
+            activityMemo: '種別確認',
+          },
+        ],
+        memo: '',
+        createdAt: '2026-06-10T00:00:00.000Z',
+      },
+    ]));
+  }, historyStorageKey);
+
+  await page.goto('/lines/history');
+  await page.locator('article#history-timeline .button-row button', { hasText: '編集する' }).first().click();
+
+  await expect(page.locator('article#history-form')).toBeVisible();
+  await expect(page.locator('article#history-form label:has-text("活動種別") select')).toHaveValue('constructor');
+  await expect(page.locator('article#history-form label:has-text("活動メモ") textarea')).toHaveValue('種別確認');
+});
+
+test('backup import normalizes duplicate ids and keeps each record independent', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/');
+  await page.evaluate(() => window.localStorage.clear());
+
+  const backupDir = '/tmp/line-ops-ledger-sidepanel';
+  fs.mkdirSync(backupDir, { recursive: true });
+  const backupPath = path.join(backupDir, `duplicate-${Date.now()}.json`);
+  const backup = {
+    lineDrafts: {
+      schemaVersion: 8,
+      updatedAt: new Date().toISOString(),
+      items: [
+        {
+          id: 'dup-line',
+          lineName: '重複回線A',
+          carrier: 'docomo',
+          lineType: '音声SIM',
+          status: '利用中',
+          phoneNumber: '09011112222',
+        },
+        {
+          id: 'dup-line',
+          lineName: '重複回線B',
+          carrier: 'au',
+          lineType: '音声SIM',
+          status: '利用中',
+          phoneNumber: '09033334444',
+        },
+      ],
+    },
+    lineHistory: {
+      schemaVersion: 3,
+      updatedAt: new Date().toISOString(),
+      items: [
+        {
+          id: 'dup-history',
+          phoneNumber: '09011112222',
+          carrier: 'docomo',
+          status: '利用中',
+          contractStartDate: '2025-01-01',
+          activityLogs: [
+            {
+              id: 'dup-log',
+              activityDate: '2026-06-10',
+              activityType: '利用実績確認',
+              activityMemo: '重複履歴A',
+            },
+          ],
+          memo: '',
+          createdAt: '2026-06-10T00:00:00.000Z',
+        },
+        {
+          id: 'dup-history',
+          phoneNumber: '09033334444',
+          carrier: 'au',
+          status: '利用中',
+          contractStartDate: '2025-01-01',
+          activityLogs: [
+            {
+              id: 'dup-log',
+              activityDate: '2026-06-10',
+              activityType: '利用実績確認',
+              activityMemo: '重複履歴B',
+            },
+          ],
+          memo: '',
+          createdAt: '2026-06-10T00:00:00.000Z',
+        },
+      ],
+    },
+  };
+  fs.writeFileSync(backupPath, JSON.stringify(backup), 'utf8');
+
+  await page.goto('/settings/backup');
+  await page.getByRole('button', { name: 'バックアップを復元' }).click();
+  await page.locator('input.hidden-file-input').setInputFiles(backupPath);
+  await expect(page.getByText(/統合バックアップを復元しました/)).toBeVisible();
+
+  await page.goto('/lines');
+  await expect(page.locator('li', { hasText: '重複回線A' })).toBeVisible();
+  await expect(page.locator('li', { hasText: '重複回線B' })).toBeVisible();
+  const draftItems = await readStoredItems(page, draftStorageKey);
+  const draftIds = draftItems.map((item) => item.id);
+  expect(draftIds.every((id) => typeof id === 'string' && String(id).length > 0)).toBe(true);
+  expect(new Set(draftIds).size).toBe(2);
+
+  await page.locator('li', { hasText: '重複回線A' }).first().getByRole('button', { name: '削除する' }).click();
+  await expect(page.locator('li', { hasText: '重複回線A' })).toHaveCount(0);
+  await expect(page.locator('li', { hasText: '重複回線B' })).toBeVisible();
+
+  await page.goto('/lines/history');
+  await page.getByLabel('表示期間').selectOption('all');
+  await expect(page.locator('article#history-timeline')).toContainText('重複履歴A');
+  await expect(page.locator('article#history-timeline')).toContainText('重複履歴B');
+  const historyItems = await readStoredItems(page, historyStorageKey);
+  expect(historyItems).toHaveLength(2);
+  const historyIds = historyItems.map((item) => item.id);
+  expect(new Set(historyIds).size).toBe(2);
+  const logIds = historyItems.flatMap((item) => {
+    const logs = Array.isArray(item.activityLogs) ? item.activityLogs as Array<Record<string, unknown>> : [];
+    return logs.map((log) => log.id);
+  });
+  expect(logIds.every((id) => typeof id === 'string' && String(id).length > 0)).toBe(true);
+  expect(new Set(logIds).size).toBe(2);
+
+  const entryA = page
+    .locator('article#history-timeline .detail-panel', { has: page.getByRole('button', { name: '削除する' }) })
+    .filter({ hasText: '重複履歴A' });
+  await entryA.first().getByRole('button', { name: '削除する' }).click();
+  await expect(page.locator('article#history-timeline')).not.toContainText('重複履歴A');
+  await expect(page.locator('article#history-timeline')).toContainText('重複履歴B');
+});
+
+test('quick activity link keeps an in-progress history draft until switching lines', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/');
+  await seedDraftLocalStorage(page);
+
+  const draftMemo = `入力途中下書き-${Date.now().toString().slice(-6)}`;
+  await page.goto('/lines/history');
+  await page.getByLabel('電話番号 *').fill('09033334444');
+  await page.getByLabel('契約開始日 *').fill('2025-02-01');
+  await page.locator('article#history-form label:has-text("活動メモ") textarea').fill(draftMemo);
+  await page.waitForFunction(
+    ({ key, memo }) => window.localStorage.getItem(key)?.includes(memo) === true,
+    { key: 'line-ops-ledger.history-form-draft', memo: draftMemo },
+  );
+
+  await page.goto('/lines/history?quickActivityLineId=draft-test-1', { waitUntil: 'domcontentloaded' });
+
+  await expect(page.getByText('入力途中の下書きがあります')).toBeVisible();
+  await expect(page.locator('article#history-form label:has-text("活動メモ") textarea')).toHaveValue(draftMemo);
+  await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('09033334444');
+
+  await page.getByRole('button', { name: /この回線の記録に切り替える/ }).click();
+  await expect(page.getByText('入力途中の下書きがあります')).toHaveCount(0);
+  await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('09011112222');
+  await expect(page.locator('article#history-form label:has-text("活動メモ") textarea')).toHaveValue('');
+});
+
+test('quick activity auto fill without edits is not kept as an in-progress draft', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/');
+  await page.evaluate((key) => {
+    window.localStorage.setItem(key, JSON.stringify([
+      {
+        id: 'draft-a',
+        lineName: 'A回線',
+        carrier: 'docomo',
+        lineType: '音声SIM',
+        phoneNumber: '09011112222',
+        status: '利用中',
+      },
+      {
+        id: 'draft-b',
+        lineName: 'B回線',
+        carrier: 'au',
+        lineType: '音声SIM',
+        phoneNumber: '09033334444',
+        status: '利用中',
+      },
+    ]));
+  }, draftStorageKey);
+
+  await page.goto('/lines/history?quickActivityLineId=draft-a', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('09011112222');
+  await expect
+    .poll(() => page.evaluate((key) => window.localStorage.getItem(key), 'line-ops-ledger.history-form-draft'))
+    .toBeNull();
+
+  await page.goto('/lines');
+  await page.goto('/lines/history?quickActivityLineId=draft-b', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByText('入力途中の下書きがあります')).toHaveCount(0);
+  await expect(page.locator('input[placeholder="例: 09012345678"]')).toHaveValue('09033334444');
+});
+
+test('custom activity type is added only by a plain enter after text conversion ends', async ({ page, context }) => {
+  await page.setViewportSize({ width: 360, height: 812 });
+  await page.goto('/settings/activity-types');
+  const input = page.getByPlaceholder('例: データ速度確認');
+  const readStoredTypes = () => page.evaluate(() => window.localStorage.getItem('line-ops-ledger.activity-types') ?? '');
+  await input.click();
+
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'そくど', selectionStart: 3, selectionEnd: 3 });
+  await expect(input).toHaveValue('そくど');
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: 13, key: 'Enter', code: 'Enter' });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 13, key: 'Enter', code: 'Enter' });
+  await page.waitForTimeout(100);
+  await expect(input).toHaveValue('そくど');
+  expect(await readStoredTypes()).not.toContain('そくど');
+
+  await cdp.send('Input.insertText', { text: '速度' });
+  await expect(input).toHaveValue('速度');
+  await page.waitForTimeout(100);
+  await input.press('Enter');
+  await expect(input).toHaveValue('');
+  expect(JSON.parse(await readStoredTypes())).toEqual(['速度']);
 });

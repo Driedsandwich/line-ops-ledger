@@ -63,6 +63,22 @@ function createId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `line_history_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function isValidRecordId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function normalizeRecordId(value: unknown): string {
+  return isValidRecordId(value) ? value.trim() : createId();
+}
+
+function createUniqueId(seen: Set<string>): string {
+  let id = createId();
+  while (seen.has(id)) {
+    id = createId();
+  }
+  return id;
+}
+
 function isLineHistoryStatus(value: string): value is LineHistoryStatus {
   return LINE_HISTORY_STATUS_OPTIONS.includes(value as LineHistoryStatus);
 }
@@ -109,7 +125,7 @@ function normalizeActivityLog(input: {
   }
 
   return {
-    id: String(input.id ?? '').trim() || createId(),
+    id: normalizeRecordId((input as { id?: unknown }).id),
     activityDate,
     activityType,
     activityMemo,
@@ -144,7 +160,7 @@ function normalizeLineHistoryEntry(input: LegacyLineHistoryEntry): LineHistoryEn
   const contractEndDate = normalizeDate(input.contractEndDate);
   const memo = String(input.memo ?? '').trim();
   const createdAt = String(input.createdAt ?? '').trim() || new Date().toISOString();
-  const id = String(input.id ?? '').trim() || createId();
+  const id = normalizeRecordId((input as { id?: unknown }).id);
 
   if (!phoneNumber || !carrier || !status || !contractStartDate) {
     return null;
@@ -163,29 +179,83 @@ function normalizeLineHistoryEntry(input: LegacyLineHistoryEntry): LineHistoryEn
   };
 }
 
-function parseStoredEntries(raw: string | null): LineHistoryEntry[] {
+function normalizeHistoryCollection(inputs: unknown[]): { entries: LineHistoryEntry[]; changed: boolean } {
+  const seenEntryIds = new Set<string>();
+  const seenLogIds = new Set<string>();
+  let changed = false;
+  const entries: LineHistoryEntry[] = [];
+
+  for (const item of inputs) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+
+    const raw = item as Record<string, unknown>;
+    const rawIdValid = isValidRecordId(raw.id);
+    const rawLogs = Array.isArray(raw.activityLogs) ? raw.activityLogs : null;
+    if (
+      rawLogs
+      && rawLogs.some(
+        (log) => log && typeof log === 'object' && !isValidRecordId((log as Record<string, unknown>).id),
+      )
+    ) {
+      changed = true;
+    }
+    if (
+      (!rawLogs || rawLogs.length === 0)
+      && Boolean(raw.activityDate || raw.activityType || raw.activityMemo)
+    ) {
+      changed = true;
+    }
+
+    const normalized = normalizeLineHistoryEntry(item as LegacyLineHistoryEntry);
+    if (!normalized) {
+      continue;
+    }
+
+    if (!rawIdValid || seenEntryIds.has(normalized.id)) {
+      normalized.id = createUniqueId(seenEntryIds);
+      changed = true;
+    }
+    seenEntryIds.add(normalized.id);
+
+    normalized.activityLogs = normalized.activityLogs.map((log) => {
+      if (seenLogIds.has(log.id)) {
+        changed = true;
+        const nextLog = { ...log, id: createUniqueId(seenLogIds) };
+        seenLogIds.add(nextLog.id);
+        return nextLog;
+      }
+
+      seenLogIds.add(log.id);
+      return log;
+    });
+
+    entries.push(normalized);
+  }
+
+  return { entries, changed };
+}
+
+function parseStoredEntries(raw: string | null): { entries: LineHistoryEntry[]; changed: boolean } {
   if (!raw) {
-    return [];
+    return { entries: [], changed: false };
   }
 
   try {
     const parsed = JSON.parse(raw) as unknown;
 
     if (Array.isArray(parsed)) {
-      return parsed
-        .map((item) => normalizeLineHistoryEntry(item as LegacyLineHistoryEntry))
-        .filter((item): item is LineHistoryEntry => item != null);
+      return normalizeHistoryCollection(parsed);
     }
 
     if (parsed && typeof parsed === 'object' && Array.isArray((parsed as LineHistoryEnvelope).items)) {
-      return (parsed as LineHistoryEnvelope).items
-        .map((item) => normalizeLineHistoryEntry(item as LegacyLineHistoryEntry))
-        .filter((item): item is LineHistoryEntry => item != null);
+      return normalizeHistoryCollection((parsed as LineHistoryEnvelope).items);
     }
 
-    return [];
+    return { entries: [], changed: false };
   } catch {
-    return [];
+    return { entries: [], changed: false };
   }
 }
 
@@ -229,7 +299,11 @@ export const lineHistoryStore: LineHistoryStore = {
       return [];
     }
 
-    return parseStoredEntries(window.localStorage.getItem(STORAGE_KEY));
+    const parsed = parseStoredEntries(window.localStorage.getItem(STORAGE_KEY));
+    if (parsed.changed) {
+      saveEntries(parsed.entries);
+    }
+    return parsed.entries;
   },
 
   save(entries: LineHistoryEntry[]): void {
@@ -241,8 +315,8 @@ export const lineHistoryStore: LineHistoryStore = {
   },
 
   importJson(raw: string): LineHistoryEntry[] {
-    const entries = parseStoredEntries(raw);
-    saveEntries(entries);
-    return entries;
+    const parsed = parseStoredEntries(raw);
+    saveEntries(parsed.entries);
+    return parsed.entries;
   },
 };

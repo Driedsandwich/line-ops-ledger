@@ -998,7 +998,7 @@ function renderActionEventRow(event: LineEvent): ReactElement {
           {event.ctaLabel}
         </Link>
         {showHistoryLink ? (
-          <Link className="button button--sm" to={buildHistoryLink(event.phoneNumber, event.kind)}>
+          <Link className="button button--sm" to={buildHistoryLink(event.draftId, event.kind)}>
             履歴で記録
           </Link>
         ) : null}
