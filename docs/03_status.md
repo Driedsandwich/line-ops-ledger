@@ -15,6 +15,7 @@
   - PR #222 で React Router 7 への単独更新を main に反映。
   - PR #224 で React 19 単独更新、PR #225 で TypeScript 6 単独更新。
   - PR #242 で Playwright 1.61 patch 更新。
+  - PR #293 で Vite 8.1.7 と build 用の依存（postcss / nanoid / source-map-js）を更新。
 - 主な E2E 拡張:
   - PR #226〜#228 で統合バックアップ復元、設定永続化、バックアップ import 失敗表示を拡張。
   - PR #229〜#230 でサンプルデータ投入後の dashboard / history drilldown と `/lines` URL drilldown を追加。
