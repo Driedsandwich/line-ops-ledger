@@ -63,7 +63,7 @@ export function AppLayout(): ReactElement {
       ) : null}
       <aside className="sidebar" aria-label="アプリナビゲーション" hidden={isSidebarCollapsed}>
         <div className="sidebar__header">
-          <p className="eyebrow">Local-first encrypted PWA</p>
+          <p className="eyebrow">Local-first PWA</p>
           <h1>回線運用台帳</h1>
           <p className="sidebar__description">
             回線・期限・証跡・特典の確認導線を先に固定するための初期シェルです。
