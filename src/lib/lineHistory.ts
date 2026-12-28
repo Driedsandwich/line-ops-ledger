@@ -285,7 +285,8 @@ function parseLineHistoryBackup(value: unknown): LineHistoryEntry[] {
   const invalidRow = entries.some((entry, index) => {
     const item = items[index] as LegacyLineHistoryEntry;
     const logs = item.activityLogs;
-    return 'lineName' in item || (logs != null && (
+    const looksLikeLedgerRow = 'lineName' in item && !Array.isArray(logs) && entry.activityLogs.length === 0;
+    return looksLikeLedgerRow || (logs != null && (
       !Array.isArray(logs) || logs.some((log) => !log || typeof log !== 'object')
       || (logs.length > 0 && logs.length !== entry.activityLogs.length)
     ));

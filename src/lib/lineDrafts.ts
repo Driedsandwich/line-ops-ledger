@@ -189,10 +189,11 @@ function createUniqueId(seen: Set<string>): string {
 
 function normalizeDraftCollection(inputs: unknown[]): { drafts: LineDraft[]; changed: boolean; invalid: boolean } {
   const seenDraftIds = new Set<string>();
+  const draftsNeedingIds: Array<{ draft: LineDraft; index: number }> = [];
   let changed = false;
   const drafts: LineDraft[] = [];
 
-  for (const item of inputs) {
+  for (const [index, item] of inputs.entries()) {
     if (!item || typeof item !== 'object') {
       continue;
     }
@@ -219,10 +220,11 @@ function normalizeDraftCollection(inputs: unknown[]): { drafts: LineDraft[]; cha
     }
 
     if (!rawIdValid || seenDraftIds.has(normalized.id)) {
-      normalized.id = createUniqueId(seenDraftIds);
+      draftsNeedingIds.push({ draft: normalized, index });
       changed = true;
+    } else {
+      seenDraftIds.add(normalized.id);
     }
-    seenDraftIds.add(normalized.id);
 
     const seenBenefitIds = new Set<string>();
     normalized.benefits = normalized.benefits.map((benefit) => {
@@ -244,6 +246,16 @@ function normalizeDraftCollection(inputs: unknown[]): { drafts: LineDraft[]; cha
     const { benefits } = inputs[index] as Partial<LineDraft>;
     return benefits != null && (!Array.isArray(benefits) || benefits.length !== draft.benefits.length);
   });
+  for (const { draft, index } of draftsNeedingIds) {
+    // Damaged data stays in storage, so its readable rows need the same IDs on every load.
+    let id = invalid ? `line_recovered_${index + 1}` : createUniqueId(seenDraftIds);
+    while (seenDraftIds.has(id)) {
+      id += '_';
+    }
+    draft.id = id;
+    seenDraftIds.add(id);
+  }
+
   return { drafts, changed, invalid };
 }
 

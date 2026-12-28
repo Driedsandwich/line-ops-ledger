@@ -465,7 +465,7 @@ export function SettingsPage({ section }: { section: SettingsSectionKey }): Reac
           </dl>
 
           <p className="muted">
-            旧配列形式の保存データがある場合、この画面を開いた時点で現行の versioned envelope へ読み替えます。
+            読み込める旧配列形式の保存データは、この画面を開いた時点で現行の versioned envelope へ読み替えます。不正な行や特典を含む場合は、元の保存内容を保持します。
           </p>
         </article>
         ) : null}

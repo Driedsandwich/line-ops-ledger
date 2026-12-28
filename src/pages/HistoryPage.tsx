@@ -19,6 +19,7 @@ import { loadHiddenActivityMemoTemplates, saveHiddenActivityMemoTemplates } from
 import { clearHistoryFormDraft, loadHistoryFormDraft, saveHistoryFormDraft } from '../lib/historyFormDraft';
 import { loadPinnedActivityMemoTemplates, savePinnedActivityMemoTemplates } from '../lib/pinnedActivityMemoTemplates';
 import { importBundledSampleData } from '../lib/sampleData';
+import { useLocalToday } from '../lib/useLocalToday';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -436,7 +437,12 @@ function buildActivityMemoQuickPickSections(params: {
     .filter((section) => section.quickPicks.length > 0);
 }
 
-function getLatestMatchingHistoryEntry(entries: LineHistoryEntry[], phoneNumber: string, editingHistoryId: string | null): LineHistoryEntry | null {
+function getLatestMatchingHistoryEntry(
+  entries: LineHistoryEntry[],
+  phoneNumber: string,
+  editingHistoryId: string | null,
+  today: string,
+): LineHistoryEntry | null {
   if (!phoneNumber) {
     return null;
   }
@@ -447,8 +453,8 @@ function getLatestMatchingHistoryEntry(entries: LineHistoryEntry[], phoneNumber:
   }
 
   return [...matches].sort((a, b) => {
-    const latestActivityA = getLatestActivityDate(a.activityLogs) || '';
-    const latestActivityB = getLatestActivityDate(b.activityLogs) || '';
+    const latestActivityA = getLatestActivityDate(a.activityLogs, today) || '';
+    const latestActivityB = getLatestActivityDate(b.activityLogs, today) || '';
     const recencyA = latestActivityA || a.contractStartDate || a.createdAt;
     const recencyB = latestActivityB || b.contractStartDate || b.createdAt;
     if (recencyB !== recencyA) {
@@ -470,8 +476,8 @@ function buildHistoryFormDraftSuggestion(draft: LineDraft): HistoryFormDraftSugg
   };
 }
 
-function buildHistoryFormEntrySuggestion(entry: LineHistoryEntry): HistoryFormEntrySuggestion {
-  const latestActivityDate = getLatestActivityDate(entry.activityLogs) || '';
+function buildHistoryFormEntrySuggestion(entry: LineHistoryEntry, today: string): HistoryFormEntrySuggestion {
+  const latestActivityDate = getLatestActivityDate(entry.activityLogs, today) || '';
   return {
     kind: 'history',
     label: `直近履歴候補: ${entry.carrier}`,
@@ -631,8 +637,7 @@ function calculateContractDurationDays(contractStartDate: string, contractEndDat
   return Math.max(diffInDays(start, end), 0);
 }
 
-function getLatestActivityDate(activityLogs: LineHistoryActivityLog[]): string | null {
-  const today = formatDateInputValue(new Date());
+function getLatestActivityDate(activityLogs: LineHistoryActivityLog[], today: string): string | null {
   const dated = activityLogs.filter((log) => log.activityDate && log.activityDate <= today);
   if (dated.length === 0) return null;
   return dated.reduce((latest, log) =>
@@ -773,7 +778,8 @@ export function HistoryPage(): ReactElement {
   const historyImportInputRef = useRef<HTMLInputElement | null>(null);
 
   const notificationSettings = loadNotificationSettings();
-  const today = useMemo(() => new Date(), []);
+  const today = useLocalToday();
+  const todayDateString = formatDateInputValue(today);
   const allActivityTypes = useMemo(() => getAllActivityTypes(loadCustomActivityTypes()), []);
   const activityTypeQuickPicks = useMemo(
     () => getActivityTypeQuickPicks(lineHistoryEntries, allActivityTypes),
@@ -796,10 +802,9 @@ export function HistoryPage(): ReactElement {
     return matchingDraft ? buildHistoryFormDraftSuggestion(matchingDraft) : null;
   }, [drafts, normalizedPhoneNumber]);
   const matchingHistorySuggestion = useMemo(() => {
-    const latestHistoryEntry = getLatestMatchingHistoryEntry(lineHistoryEntries, normalizedPhoneNumber, editingHistoryId);
-    return latestHistoryEntry ? buildHistoryFormEntrySuggestion(latestHistoryEntry) : null;
-  }, [editingHistoryId, lineHistoryEntries, normalizedPhoneNumber]);
-  const todayDateString = useMemo(() => formatDateInputValue(today), [today]);
+    const latestHistoryEntry = getLatestMatchingHistoryEntry(lineHistoryEntries, normalizedPhoneNumber, editingHistoryId, todayDateString);
+    return latestHistoryEntry ? buildHistoryFormEntrySuggestion(latestHistoryEntry, todayDateString) : null;
+  }, [editingHistoryId, lineHistoryEntries, normalizedPhoneNumber, todayDateString]);
   const quickActivityParam = searchParams.get('quickActivity');
   const normalizedQuickActivityParam = quickActivityParam ? normalizePhoneNumber(quickActivityParam) : null;
   const quickActivityLineIdParam = searchParams.get('quickActivityLineId');
@@ -1988,6 +1993,7 @@ export function HistoryPage(): ReactElement {
                     {group.visibleEntries.map((entry, index) => {
                       const timelineStyle = calculateTimelineStyleForWindow(entry, timelineWindow, today, group.earliestDate, group.latestDate);
                       const previousEntry = index > 0 ? group.visibleEntries[index - 1] : null;
+                      const latestActivityDate = getLatestActivityDate(entry.activityLogs, todayDateString);
                       return (
                         <div key={entry.id} className="detail-panel" style={{ margin: 0 }}>
                           <div className="card__header">
@@ -1998,9 +2004,9 @@ export function HistoryPage(): ReactElement {
                             <span>開始: {formatDate(entry.contractStartDate)}</span>
                             <span>終了: {entry.contractEndDate ? formatDate(entry.contractEndDate) : '継続中'}</span>
                           </div>
-                          {getLatestActivityDate(entry.activityLogs) != null ? (
+                          {latestActivityDate != null ? (
                             <div className="badge-row" style={{ marginTop: '0.25rem' }}>
-                              <span className="badge">最終活動: {formatDate(getLatestActivityDate(entry.activityLogs)!)}</span>
+                              <span className="badge">最終活動: {formatDate(latestActivityDate)}</span>
                             </div>
                           ) : null}
                           {previousEntry ? <p className="muted">直前の移動: {previousEntry.carrier} → {entry.carrier}</p> : null}
