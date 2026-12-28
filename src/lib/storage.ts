@@ -76,3 +76,30 @@ export async function requestPersistentStorage(): Promise<{
     };
   }
 }
+
+export function captureLocalStorageValues(keys: readonly string[]): () => void {
+  const storage = window.localStorage;
+  const previous = keys.map((key) => ({ key, value: storage.getItem(key) }));
+  return () => {
+    const changes = previous.flatMap(({ key, value }) => {
+      const current = storage.getItem(key);
+      if (current === value) {
+        return [];
+      }
+
+      const oldSize = value === null ? 0 : key.length + value.length;
+      const newSize = current === null ? 0 : key.length + current.length;
+      return [{ key, value, sizeChange: oldSize - newSize }];
+    });
+
+    // Free space before putting back values that take more room.
+    changes.sort((a, b) => a.sizeChange - b.sizeChange);
+    for (const { key, value } of changes) {
+      if (value === null) {
+        storage.removeItem(key);
+      } else {
+        storage.setItem(key, value);
+      }
+    }
+  };
+}

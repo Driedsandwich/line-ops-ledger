@@ -5,6 +5,7 @@ import {
   diffInDays,
   findRelatedHistoryEntriesForDraft,
   getLatestActivityDateFromEntries,
+  getPastDateRange,
   parseReviewDate,
   startOfDay,
 } from './lineAnalytics';
@@ -117,9 +118,8 @@ function formatRelativeDayLabel(daysUntil: number): string {
   return `あと${daysUntil}日`;
 }
 
-function buildUsageSummary(entries: LineHistoryEntry[]): UsageSummary {
-  const cutoff = startOfDay(new Date());
-  cutoff.setDate(cutoff.getDate() - USAGE_SUMMARY_DAYS);
+function buildUsageSummary(entries: LineHistoryEntry[], today: Date): UsageSummary {
+  const { cutoff, end } = getPastDateRange(today, USAGE_SUMMARY_DAYS);
 
   let hasCommunication = false;
   let hasCall = false;
@@ -129,7 +129,7 @@ function buildUsageSummary(entries: LineHistoryEntry[]): UsageSummary {
   for (const entry of entries) {
     for (const log of entry.activityLogs) {
       const activityDate = parseReviewDate(log.activityDate);
-      if (!activityDate || activityDate < cutoff) {
+      if (!activityDate || activityDate < cutoff || activityDate > end) {
         continue;
       }
 
@@ -495,7 +495,7 @@ export function buildLineEventFeed(
 
     if (isActive) {
       const relatedEntries = findRelatedHistoryEntriesForDraft(draft, historyEntries);
-      const usageSummary = buildUsageSummary(relatedEntries);
+      const usageSummary = buildUsageSummary(relatedEntries, today);
       const usageTargets: Array<{ kind: UsagePriorityKind; label: string; route: string }> = [
         { kind: 'communication', label: '通', route: buildUsagePriorityLink('communication') },
         { kind: 'call', label: '話', route: buildUsagePriorityLink('call') },
@@ -536,7 +536,7 @@ export function buildLineEventFeed(
         });
       }
 
-      const latestActivityDate = getLatestActivityDateFromEntries(relatedEntries);
+      const latestActivityDate = getLatestActivityDateFromEntries(relatedEntries, today);
       if (!latestActivityDate) {
         pushEvent(eventFeed, {
           id: `${draft.id}:inactive`,

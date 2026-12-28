@@ -632,7 +632,8 @@ function calculateContractDurationDays(contractStartDate: string, contractEndDat
 }
 
 function getLatestActivityDate(activityLogs: LineHistoryActivityLog[]): string | null {
-  const dated = activityLogs.filter((log) => log.activityDate);
+  const today = formatDateInputValue(new Date());
+  const dated = activityLogs.filter((log) => log.activityDate && log.activityDate <= today);
   if (dated.length === 0) return null;
   return dated.reduce((latest, log) =>
     log.activityDate > latest ? log.activityDate : latest,
@@ -762,6 +763,7 @@ export function HistoryPage(): ReactElement {
   const [timelineViewMode, setTimelineViewMode] = useState<TimelineViewMode>('all');
   const [timelinePhoneFilter, setTimelinePhoneFilter] = useState<string[] | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [reviewSuggest, setReviewSuggest] = useState<{ draftId: string; draftName: string; suggestedDate: string } | null>(null);
   const [customActivityMemoTemplates, setCustomActivityMemoTemplates] = useState<string[]>(() => loadCustomActivityMemoTemplates());
@@ -1051,21 +1053,25 @@ export function HistoryPage(): ReactElement {
       return;
     }
 
-    if (!editingHistoryId && isLineHistoryFormEmpty(lineHistoryForm)) {
-      clearHistoryFormDraft();
-      return;
+    try {
+      if (!editingHistoryId && isLineHistoryFormEmpty(lineHistoryForm)) {
+        clearHistoryFormDraft();
+      } else {
+        saveHistoryFormDraft({
+          ...lineHistoryForm,
+          editingHistoryId,
+          activityLogs: lineHistoryForm.activityLogs.map((log) => ({
+            id: log.id,
+            activityDate: log.activityDate,
+            activityType: log.activityType,
+            activityMemo: log.activityMemo,
+          })),
+        });
+      }
+      setDraftSaveFailed(false);
+    } catch {
+      setDraftSaveFailed(true);
     }
-
-    saveHistoryFormDraft({
-      ...lineHistoryForm,
-      editingHistoryId,
-      activityLogs: lineHistoryForm.activityLogs.map((log) => ({
-        id: log.id,
-        activityDate: log.activityDate,
-        activityType: log.activityType,
-        activityMemo: log.activityMemo,
-      })),
-    });
   }, [editingHistoryId, lineHistoryForm, normalizedQuickActivityParam, quickActivityLineIdParam]);
 
   function resetMessages(): void {
@@ -1247,6 +1253,7 @@ export function HistoryPage(): ReactElement {
     setPendingQuickActivityDraft(null);
     autoFilledQuickActivityRef.current = true;
     clearHistoryFormDraft();
+    setDraftSaveFailed(false);
     setLineHistoryForm({
       phoneNumber: target.phoneNumber,
       carrier: target.carrier,
@@ -1855,6 +1862,11 @@ export function HistoryPage(): ReactElement {
                 </div>
               </div>
             )}
+            {draftSaveFailed ? (
+              <p role="alert" className="notice notice--warn field--full">
+                履歴入力の下書きを保存できませんでした。画面を閉じると、保存できなかった入力は失われます。
+              </p>
+            ) : null}
             {errorMessage ? <p className="notice notice--warn field--full">{errorMessage}</p> : null}
             {successMessage ? (
               <div className="notice field--full">

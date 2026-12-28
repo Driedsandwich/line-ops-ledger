@@ -34,9 +34,9 @@ import {
   diffInDays,
   findRelatedHistoryEntriesForDraft,
   getLatestActivityDateFromEntries,
+  getPastDateRange,
   calculateSafeExitDate,
   parseReviewDate,
-  startOfDay,
 } from '../lib/lineAnalytics';
 import {
   loadNotificationSettings,
@@ -512,8 +512,7 @@ function getLatestActivityDate(activityLogs: LineHistoryActivityLog[]): string |
 }
 
 function buildUsageSummary(entries: LineHistoryEntry[], withinDays: number): UsageSummary {
-  const cutoff = startOfDay(new Date());
-  cutoff.setDate(cutoff.getDate() - withinDays);
+  const { cutoff, end } = getPastDateRange(new Date(), withinDays);
 
   let hasCommunication = false;
   let hasCall = false;
@@ -523,7 +522,7 @@ function buildUsageSummary(entries: LineHistoryEntry[], withinDays: number): Usa
   for (const entry of entries) {
     for (const log of entry.activityLogs) {
       const activityDate = parseReviewDate(log.activityDate);
-      if (!activityDate || activityDate < cutoff) {
+      if (!activityDate || activityDate < cutoff || activityDate > end) {
         continue;
       }
 

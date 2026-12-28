@@ -4,19 +4,21 @@ import {
   ACTIVITY_TYPE_LABEL_MAX_LENGTH,
   ACTIVITY_TYPE_MAX_CUSTOM,
   BUILT_IN_ACTIVITY_TYPES,
+  ACTIVITY_TYPES_STORAGE_KEY,
   loadCustomActivityTypes,
   saveCustomActivityTypes,
 } from '../lib/activityTypeSettings';
-import { loadCollapsedActivityMemoSections, saveCollapsedActivityMemoSections } from '../lib/collapsedActivityMemoSections';
-import { loadCustomActivityMemoTemplates, saveCustomActivityMemoTemplates } from '../lib/customActivityMemoTemplates';
-import { loadHiddenActivityMemoTemplates, saveHiddenActivityMemoTemplates } from '../lib/hiddenActivityMemoTemplates';
+import { COLLAPSED_MEMO_SECTIONS_STORAGE_KEY, loadCollapsedActivityMemoSections, saveCollapsedActivityMemoSections } from '../lib/collapsedActivityMemoSections';
+import { CUSTOM_MEMO_TEMPLATES_STORAGE_KEY, loadCustomActivityMemoTemplates, saveCustomActivityMemoTemplates } from '../lib/customActivityMemoTemplates';
+import { HIDDEN_MEMO_TEMPLATES_STORAGE_KEY, loadHiddenActivityMemoTemplates, saveHiddenActivityMemoTemplates } from '../lib/hiddenActivityMemoTemplates';
 import {
   CURRENT_LINE_DRAFT_SCHEMA_VERSION,
+  LINE_DRAFTS_STORAGE_KEY,
   lineDraftStore,
   type LineDraftStorageInfo,
 } from '../lib/lineDrafts';
-import { lineHistoryStore } from '../lib/lineHistory';
-import { loadPinnedActivityMemoTemplates, savePinnedActivityMemoTemplates } from '../lib/pinnedActivityMemoTemplates';
+import { LINE_HISTORY_STORAGE_KEY, lineHistoryStore } from '../lib/lineHistory';
+import { PINNED_MEMO_TEMPLATES_STORAGE_KEY, loadPinnedActivityMemoTemplates, savePinnedActivityMemoTemplates } from '../lib/pinnedActivityMemoTemplates';
 import {
   getDefaultNotificationSettings,
   loadNotificationSettings,
@@ -28,10 +30,21 @@ import {
   type NotificationSettings,
 } from '../lib/notificationSettings';
 import {
+  captureLocalStorageValues,
   readStoragePersistenceState,
   requestPersistentStorage,
   type StoragePersistenceState,
 } from '../lib/storage';
+
+const BACKUP_STORAGE_KEYS = [
+  LINE_DRAFTS_STORAGE_KEY,
+  LINE_HISTORY_STORAGE_KEY,
+  CUSTOM_MEMO_TEMPLATES_STORAGE_KEY,
+  PINNED_MEMO_TEMPLATES_STORAGE_KEY,
+  HIDDEN_MEMO_TEMPLATES_STORAGE_KEY,
+  COLLAPSED_MEMO_SECTIONS_STORAGE_KEY,
+  ACTIVITY_TYPES_STORAGE_KEY,
+];
 
 const initialState: StoragePersistenceState = {
   supported: false,
@@ -255,6 +268,7 @@ export function SettingsPage({ section }: { section: SettingsSectionKey }): Reac
       return;
     }
 
+    let restorePreviousValues: (() => void) | undefined;
     try {
       const raw = await file.text();
       const parsed: unknown = JSON.parse(raw);
@@ -265,14 +279,17 @@ export function SettingsPage({ section }: { section: SettingsSectionKey }): Reac
         'lineDrafts' in parsed &&
         'lineHistory' in parsed
       ) {
+        restorePreviousValues = captureLocalStorageValues(BACKUP_STORAGE_KEYS);
         const combined = parsed as { lineDrafts: unknown; lineHistory: unknown; activityMemoPreferences?: unknown; customActivityTypes?: unknown };
         if (!isBackupCollection(combined.lineDrafts) || !isBackupCollection(combined.lineHistory)) {
           throw new Error('JSON バックアップの形式が不正です。');
         }
+        const importedHistory = lineHistoryStore.parseBackup(combined.lineHistory);
         const importedDrafts = lineDraftStore.importJson(JSON.stringify(combined.lineDrafts));
-        const importedHistory = lineHistoryStore.importJson(JSON.stringify(combined.lineHistory));
+        lineHistoryStore.save(importedHistory);
         const importedActivityMemoPreferences = importActivityMemoPreferencesBackup(combined.activityMemoPreferences);
         const importedCustomActivityTypes = importCustomActivityTypesBackup(combined.customActivityTypes);
+        restorePreviousValues = undefined;
         if (importedCustomActivityTypes) {
           setCustomActivityTypes(importedCustomActivityTypes);
         }
@@ -292,6 +309,12 @@ export function SettingsPage({ section }: { section: SettingsSectionKey }): Reac
         setActionMessage(`主台帳バックアップを復元しました（${result.importedCount} 件）。`);
       }
     } catch (error) {
+      try {
+        restorePreviousValues?.();
+      } catch {
+        setActionMessage('インポートに失敗し、復元前の保存内容に戻せませんでした。');
+        return;
+      }
       setActionMessage(error instanceof Error ? error.message : 'インポートに失敗しました。');
     } finally {
       event.target.value = '';

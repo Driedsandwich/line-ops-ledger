@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'line-ops-ledger.pinned-activity-memo-templates';
+export { STORAGE_KEY as PINNED_MEMO_TEMPLATES_STORAGE_KEY };
 const PINNED_ACTIVITY_MEMO_TEMPLATE_MAX = 8;
 const PINNED_ACTIVITY_MEMO_TEMPLATE_MAX_LENGTH = 120;
 

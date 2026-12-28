@@ -1,10 +1,17 @@
-import { normalizePhoneNumber, normalizeReviewDate, type LineDraft } from './lineDrafts';
+import { formatLocalDateInputValue, normalizePhoneNumber, normalizeReviewDate, type LineDraft } from './lineDrafts';
 import type { LineHistoryEntry } from './lineHistory';
 
 export function startOfDay(input: Date): Date {
   const date = new Date(input);
   date.setHours(0, 0, 0, 0);
   return date;
+}
+
+export function getPastDateRange(today: Date, withinDays: number): { cutoff: Date; end: Date } {
+  const end = startOfDay(today);
+  const cutoff = new Date(end);
+  cutoff.setDate(cutoff.getDate() - withinDays);
+  return { cutoff, end };
 }
 
 export function diffInDays(from: Date, to: Date): number {
@@ -109,12 +116,16 @@ export function findRelatedHistoryEntriesForDraft(
   return entries.filter((entry) => getPhoneLast4(entry.phoneNumber) === draft.last4);
 }
 
-export function getLatestActivityDateFromEntries(entries: LineHistoryEntry[]): string | null {
+export function getLatestActivityDateFromEntries(
+  entries: LineHistoryEntry[],
+  today: Date = new Date(),
+): string | null {
+  const latestAllowedDate = formatLocalDateInputValue(today);
   let latest: string | null = null;
 
   for (const entry of entries) {
     for (const log of entry.activityLogs) {
-      if (log.activityDate && (!latest || log.activityDate > latest)) {
+      if (log.activityDate && log.activityDate <= latestAllowedDate && (!latest || log.activityDate > latest)) {
         latest = log.activityDate;
       }
     }

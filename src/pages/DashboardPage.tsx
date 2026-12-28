@@ -10,8 +10,8 @@ import {
   diffInDays,
   findRelatedHistoryEntriesForDraft,
   getLatestActivityDateFromEntries,
+  getPastDateRange,
   parseReviewDate,
-  startOfDay,
 } from '../lib/lineAnalytics';
 import { buildHistoryLink, buildLineEventFeed, groupLineEventsBySeverity, type LineEvent, type LineEventGroup, type LineEventOrigin } from '../lib/lineEvents';
 import {
@@ -414,9 +414,8 @@ function buildFiberDebtItems(drafts: LineDraft[], today: Date): FiberDebtItem[] 
 
 const USAGE_SUMMARY_DAYS = 180;
 
-function buildUsageSummary(entries: LineHistoryEntry[], withinDays: number): UsageSummary {
-  const cutoff = startOfDay(new Date());
-  cutoff.setDate(cutoff.getDate() - withinDays);
+function buildUsageSummary(entries: LineHistoryEntry[], withinDays: number, today: Date): UsageSummary {
+  const { cutoff, end } = getPastDateRange(today, withinDays);
 
   let hasCommunication = false;
   let hasCall = false;
@@ -426,7 +425,7 @@ function buildUsageSummary(entries: LineHistoryEntry[], withinDays: number): Usa
   for (const entry of entries) {
     for (const log of entry.activityLogs) {
       const activityDate = parseReviewDate(log.activityDate);
-      if (!activityDate || activityDate < cutoff) {
+      if (!activityDate || activityDate < cutoff || activityDate > end) {
         continue;
       }
 
@@ -489,14 +488,18 @@ function buildUsagePriorityLinesLink(priority: UsagePriorityKind): string {
   return `/lines?${params.toString()}`;
 }
 
-function buildUsageAlertItems(drafts: LineDraft[], allHistoryEntries: LineHistoryEntry[]): UsageAlertItem[] {
+function buildUsageAlertItems(
+  drafts: LineDraft[],
+  allHistoryEntries: LineHistoryEntry[],
+  today: Date,
+): UsageAlertItem[] {
   return drafts
     .filter((draft) => draft.status === '利用中' || draft.status === '解約予定')
     .map((draft) => {
       const relatedEntries = findRelatedHistoryEntriesForDraft(draft, allHistoryEntries);
       return {
         draft,
-        usageSummary: buildUsageSummary(relatedEntries, USAGE_SUMMARY_DAYS),
+        usageSummary: buildUsageSummary(relatedEntries, USAGE_SUMMARY_DAYS, today),
       } satisfies UsageAlertItem;
     })
     .filter(({ usageSummary }) => countMissingUsageKinds(usageSummary) > 0)
@@ -598,7 +601,7 @@ function buildSummary(drafts: LineDraft[], allHistoryEntries: LineHistoryEntry[]
     .filter((draft) => draft.status === '利用中' || draft.status === '解約予定')
     .map((draft) => {
       const related = findRelatedHistoryEntriesForDraft(draft, allHistoryEntries);
-      const latestActivityDate = getLatestActivityDateFromEntries(related);
+      const latestActivityDate = getLatestActivityDateFromEntries(related, today);
       return { draft, latestActivityDate };
     })
     .filter(({ latestActivityDate }) => {
@@ -723,7 +726,7 @@ function buildSummary(drafts: LineDraft[], allHistoryEntries: LineHistoryEntry[]
   const contractHolderSummary = buildContractHolderSummary(drafts);
   const balanceSummary = buildBalanceSummary(drafts);
   const fiberDebtItems = buildFiberDebtItems(drafts, today);
-  const usageAlertItems = buildUsageAlertItems(drafts, allHistoryEntries);
+  const usageAlertItems = buildUsageAlertItems(drafts, allHistoryEntries, today);
 
   return {
     dangerCount,

@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'line-ops-ledger.custom-activity-memo-templates';
+export { STORAGE_KEY as CUSTOM_MEMO_TEMPLATES_STORAGE_KEY };
 const CUSTOM_ACTIVITY_MEMO_TEMPLATE_MAX = 16;
 const CUSTOM_ACTIVITY_MEMO_TEMPLATE_MAX_LENGTH = 120;
 
