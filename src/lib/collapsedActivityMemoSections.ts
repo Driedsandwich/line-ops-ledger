@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'line-ops-ledger.collapsed-activity-memo-sections';
+export { STORAGE_KEY as COLLAPSED_MEMO_SECTIONS_STORAGE_KEY };
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');

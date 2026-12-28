@@ -3,6 +3,7 @@ export const ACTIVITY_TYPE_MAX_CUSTOM = 20;
 export const ACTIVITY_TYPE_LABEL_MAX_LENGTH = 30;
 
 const STORAGE_KEY = 'line-ops-ledger.activity-types';
+export { STORAGE_KEY as ACTIVITY_TYPES_STORAGE_KEY };
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');

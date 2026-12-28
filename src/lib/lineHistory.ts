@@ -54,10 +54,12 @@ export type LineHistoryStore = {
   load: () => LineHistoryEntry[];
   save: (entries: LineHistoryEntry[]) => void;
   exportJson: () => string;
+  parseBackup: (value: unknown) => LineHistoryEntry[];
   importJson: (raw: string) => LineHistoryEntry[];
 };
 
 const STORAGE_KEY = 'line-ops-ledger.line-history';
+export { STORAGE_KEY as LINE_HISTORY_STORAGE_KEY };
 
 function createId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `line_history_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -237,26 +239,62 @@ function normalizeHistoryCollection(inputs: unknown[]): { entries: LineHistoryEn
   return { entries, changed };
 }
 
+function getHistoryItems(value: unknown): unknown[] | null {
+  if (Array.isArray(value)) {
+    return value;
+  }
+
+  if (value && typeof value === 'object' && 'items' in value && Array.isArray(value.items)) {
+    return value.items;
+  }
+
+  return null;
+}
+
 function parseStoredEntries(raw: string | null): { entries: LineHistoryEntry[]; changed: boolean } {
-  if (!raw) {
-    return { entries: [], changed: false };
+  if (raw) {
+    try {
+      const items = getHistoryItems(JSON.parse(raw));
+      if (items) {
+        return normalizeHistoryCollection(items);
+      }
+    } catch {
+      return { entries: [], changed: false };
+    }
   }
 
+  return { entries: [], changed: false };
+}
+
+function parseLineHistoryBackup(value: unknown): LineHistoryEntry[] {
+  const items = getHistoryItems(value);
+  const version = value && typeof value === 'object' && 'schemaVersion' in value ? value.schemaVersion : null;
+  if (!items || (typeof version === 'number' && version > CURRENT_LINE_HISTORY_SCHEMA_VERSION)) {
+    throw new Error('JSON バックアップの形式が不正です。');
+  }
+
+  let entries: LineHistoryEntry[];
   try {
-    const parsed = JSON.parse(raw) as unknown;
-
-    if (Array.isArray(parsed)) {
-      return normalizeHistoryCollection(parsed);
-    }
-
-    if (parsed && typeof parsed === 'object' && Array.isArray((parsed as LineHistoryEnvelope).items)) {
-      return normalizeHistoryCollection((parsed as LineHistoryEnvelope).items);
-    }
-
-    return { entries: [], changed: false };
+    ({ entries } = normalizeHistoryCollection(items));
   } catch {
-    return { entries: [], changed: false };
+    throw new Error('JSON バックアップの形式が不正です。');
   }
+  if (entries.length !== items.length) {
+    throw new Error('JSON バックアップの形式が不正です。');
+  }
+  const invalidRow = entries.some((entry, index) => {
+    const item = items[index] as LegacyLineHistoryEntry;
+    const logs = item.activityLogs;
+    return 'lineName' in item || (logs != null && (
+      !Array.isArray(logs) || logs.some((log) => !log || typeof log !== 'object')
+      || (logs.length > 0 && logs.length !== entry.activityLogs.length)
+    ));
+  });
+  if (invalidRow) {
+    throw new Error('JSON バックアップの形式が不正です。');
+  }
+
+  return entries;
 }
 
 function saveEntries(entries: LineHistoryEntry[]): void {
@@ -314,9 +352,11 @@ export const lineHistoryStore: LineHistoryStore = {
     return JSON.stringify(this.load(), null, 2);
   },
 
+  parseBackup: parseLineHistoryBackup,
+
   importJson(raw: string): LineHistoryEntry[] {
-    const parsed = parseStoredEntries(raw);
-    saveEntries(parsed.entries);
-    return parsed.entries;
+    const entries = parseLineHistoryBackup(JSON.parse(raw));
+    saveEntries(entries);
+    return entries;
   },
 };

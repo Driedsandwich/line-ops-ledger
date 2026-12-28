@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'line-ops-ledger.hidden-activity-memo-templates';
+export { STORAGE_KEY as HIDDEN_MEMO_TEMPLATES_STORAGE_KEY };
 const HIDDEN_ACTIVITY_MEMO_TEMPLATE_MAX = 24;
 const HIDDEN_ACTIVITY_MEMO_TEMPLATE_MAX_LENGTH = 120;
 

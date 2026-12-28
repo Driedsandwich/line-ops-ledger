@@ -145,6 +145,7 @@ type NormalizableLineDraftInput = Omit<
 };
 
 const STORAGE_KEY = 'line-ops-ledger.line-drafts';
+export { STORAGE_KEY as LINE_DRAFTS_STORAGE_KEY };
 
 function isLineStatus(value: string): value is LineStatus {
   return LINE_STATUS_OPTIONS.includes(value as LineStatus);
@@ -186,7 +187,7 @@ function createUniqueId(seen: Set<string>): string {
   return id;
 }
 
-function normalizeDraftCollection(inputs: unknown[]): { drafts: LineDraft[]; changed: boolean } {
+function normalizeDraftCollection(inputs: unknown[]): { drafts: LineDraft[]; changed: boolean; invalid: boolean } {
   const seenDraftIds = new Set<string>();
   let changed = false;
   const drafts: LineDraft[] = [];
@@ -239,10 +240,14 @@ function normalizeDraftCollection(inputs: unknown[]): { drafts: LineDraft[]; cha
     drafts.push(normalized);
   }
 
-  return { drafts, changed };
+  const invalid = drafts.length !== inputs.length || drafts.some((draft, index) => {
+    const { benefits } = inputs[index] as Partial<LineDraft>;
+    return benefits != null && (!Array.isArray(benefits) || benefits.length !== draft.benefits.length);
+  });
+  return { drafts, changed, invalid };
 }
 
-function formatLocalDateInputValue(value: Date): string {
+export function formatLocalDateInputValue(value: Date): string {
   const year = value.getFullYear();
   const month = String(value.getMonth() + 1).padStart(2, '0');
   const day = String(value.getDate()).padStart(2, '0');
@@ -468,7 +473,7 @@ function writeEnvelope(drafts: LineDraft[]): void {
 }
 
 function parseStoredDrafts(raw: string | null): { drafts: LineDraft[]; info: LineDraftStorageInfo; needsWrite: boolean } {
-  if (!raw) {
+  if (raw === null) {
     return {
       drafts: [],
       info: {
@@ -493,9 +498,9 @@ function parseStoredDrafts(raw: string | null): { drafts: LineDraft[]; info: Lin
           schemaVersion: null,
           itemCount: collection.drafts.length,
           updatedAt: null,
-          format: 'legacy-array',
+          format: collection.invalid ? 'invalid-data' : 'legacy-array',
         },
-        needsWrite: collection.changed,
+        needsWrite: !collection.invalid && collection.changed,
       };
     }
 
@@ -509,9 +514,9 @@ function parseStoredDrafts(raw: string | null): { drafts: LineDraft[]; info: Lin
           schemaVersion: typeof envelope.schemaVersion === 'number' ? envelope.schemaVersion : null,
           itemCount: collection.drafts.length,
           updatedAt: typeof envelope.updatedAt === 'string' ? envelope.updatedAt : null,
-          format: 'versioned-envelope',
+          format: collection.invalid ? 'invalid-data' : 'versioned-envelope',
         },
-        needsWrite: collection.changed,
+        needsWrite: !collection.invalid && collection.changed,
       };
     }
   } catch {
@@ -554,6 +559,10 @@ class LocalStorageLineDraftStore implements LineDraftStore {
 
   ensureCurrentVersion(): void {
     const parsed = parseStoredDrafts(readRawStorage());
+    if (parsed.info.format === 'invalid-data') {
+      return;
+    }
+
     if (
       parsed.needsWrite
       || parsed.info.format !== 'versioned-envelope'
@@ -593,9 +602,18 @@ class LocalStorageLineDraftStore implements LineDraftStore {
       throw new Error('JSON バックアップの形式が不正です。');
     }
 
-    const { drafts } = normalizeDraftCollection(items);
-    writeEnvelope(drafts);
-    return { importedCount: drafts.length };
+    let collection: ReturnType<typeof normalizeDraftCollection>;
+    try {
+      collection = normalizeDraftCollection(items);
+    } catch {
+      throw new Error('JSON バックアップの形式が不正です。');
+    }
+    if (collection.invalid) {
+      throw new Error('JSON バックアップの形式が不正です。');
+    }
+
+    writeEnvelope(collection.drafts);
+    return { importedCount: collection.drafts.length };
   }
 
   exportJson(): string {
