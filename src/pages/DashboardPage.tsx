@@ -19,6 +19,7 @@ import {
   type NotificationReminderWindow,
 } from '../lib/notificationSettings';
 import { importBundledSampleData } from '../lib/sampleData';
+import { useLocalToday } from '../lib/useLocalToday';
 
 function formatReviewDate(value: string): string {
   const date = parseReviewDate(value);
@@ -522,8 +523,12 @@ function buildUsageAlertItems(
     .slice(0, 5);
 }
 
-function buildSummary(drafts: LineDraft[], allHistoryEntries: LineHistoryEntry[], reminderWindow: NotificationReminderWindow): DashboardSummary {
-  const today = new Date();
+function buildSummary(
+  drafts: LineDraft[],
+  allHistoryEntries: LineHistoryEntry[],
+  reminderWindow: NotificationReminderWindow,
+  today: Date,
+): DashboardSummary {
   let dangerCount = 0;
   let todayCount = 0;
   let within3Days = 0;
@@ -1084,13 +1089,14 @@ export function DashboardPage(): ReactElement {
   const [historyEntries, setHistoryEntries] = useState<LineHistoryEntry[]>(() => lineHistoryStore.load());
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const today = useLocalToday();
   const notificationSettings = loadNotificationSettings();
-  const summary = buildSummary(drafts, historyEntries, notificationSettings.reminderWindow);
+  const summary = buildSummary(drafts, historyEntries, notificationSettings.reminderWindow, today);
   const isFirstRun = drafts.length === 0 && historyEntries.length === 0;
   const kpiCards = buildKpiCards(summary, notificationSettings.enabled);
   const healthRings = buildHealthRings(summary, drafts);
   const reviewQueue = buildReviewQueue(summary, notificationSettings.enabled);
-  const lineEvents = buildLineEventFeed(drafts, historyEntries);
+  const lineEvents = buildLineEventFeed(drafts, historyEntries, today);
   const actionGroups = buildActionGroups(groupLineEventsBySeverity(lineEvents));
 
   function handleImportSampleData(): void {

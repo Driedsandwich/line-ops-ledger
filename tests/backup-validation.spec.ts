@@ -72,3 +72,32 @@ for (const [invalidCollection, items] of [
       .toEqual([originalDrafts, originalHistoryEntries]);
   });
 }
+
+test('standalone history import accepts a history export annotated with a line name', async ({ page }) => {
+  await page.goto('/lines/history');
+  await page.locator('#history-form input[type=file]').setInputFiles({
+    name: 'line-history-backup.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify([{
+      ...originalHistory,
+      id: 'annotated-history',
+      lineName: '照合用の回線名',
+      activityLogs: [{ id: 'activity', activityDate: '2025-02-01', activityMemo: '書き出した活動メモ📱' }],
+    }])),
+  });
+
+  await expect(page.getByText('契約履歴を 1 件読み込みました。')).toBeVisible();
+  await expect(page.locator('#history-timeline').getByText('書き出した活動メモ📱')).toBeVisible();
+});
+
+test('standalone history import still rejects an unversioned primary ledger', async ({ page }) => {
+  await page.goto('/lines/history');
+  await page.locator('#history-form input[type=file]').setInputFiles({
+    name: 'line-drafts.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify([originalDraft])),
+  });
+
+  await expect(page.getByText(/契約履歴 JSON の読み込みに失敗しました/)).toBeVisible();
+  expect(await page.evaluate((key) => localStorage.getItem(key), historyKey)).toBe(originalHistoryEntries);
+});

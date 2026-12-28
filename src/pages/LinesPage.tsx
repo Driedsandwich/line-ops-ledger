@@ -47,6 +47,7 @@ import {
   loadCustomActivityTypes,
 } from '../lib/activityTypeSettings';
 import { importBundledSampleData } from '../lib/sampleData';
+import { useLocalToday } from '../lib/useLocalToday';
 
 type BenefitFormState = {
   id: string;
@@ -511,8 +512,8 @@ function getLatestActivityDate(activityLogs: LineHistoryActivityLog[]): string |
   );
 }
 
-function buildUsageSummary(entries: LineHistoryEntry[], withinDays: number): UsageSummary {
-  const { cutoff, end } = getPastDateRange(new Date(), withinDays);
+function buildUsageSummary(entries: LineHistoryEntry[], withinDays: number, today: Date): UsageSummary {
+  const { cutoff, end } = getPastDateRange(today, withinDays);
 
   let hasCommunication = false;
   let hasCall = false;
@@ -550,12 +551,17 @@ function buildUsageSummary(entries: LineHistoryEntry[], withinDays: number): Usa
   };
 }
 
-function getUsagePriorityRank(draft: LineDraft, priority: UsagePriorityFilter, entries: LineHistoryEntry[]): number {
+function getUsagePriorityRank(
+  draft: LineDraft,
+  priority: UsagePriorityFilter,
+  entries: LineHistoryEntry[],
+  today: Date,
+): number {
   if (priority === 'all') {
     return 0;
   }
 
-  const usageSummary = buildUsageSummary(findRelatedHistoryEntriesForDraft(draft, entries), USAGE_SUMMARY_DAYS);
+  const usageSummary = buildUsageSummary(findRelatedHistoryEntriesForDraft(draft, entries), USAGE_SUMMARY_DAYS, today);
   switch (priority) {
     case 'communication':
       return usageSummary.hasCommunication ? 1 : 0;
@@ -704,7 +710,7 @@ export function LinesPage(): ReactElement {
   const notificationTargetOnlyFromQuery = getNotificationTargetOnlyFromParam(searchParams.get('notificationTargetOnly'));
   const contractActiveOnlyFromQuery = getContractActiveOnlyFromParam(searchParams.get('contractActiveOnly'));
   const usagePriorityFromQuery = getUsagePriorityFromParam(searchParams.get('usagePriority'));
-  const today = useMemo(() => new Date(), []);
+  const today = useLocalToday();
 
   function resetMessages(): void {
     setErrorMessage(null);
@@ -1246,8 +1252,8 @@ export function LinesPage(): ReactElement {
 
   const visibleDrafts = useMemo(() => {
     return [...filteredDrafts].sort((a, b) => {
-      const aPriorityRank = getUsagePriorityRank(a, filters.usagePriority, lineHistoryEntries);
-      const bPriorityRank = getUsagePriorityRank(b, filters.usagePriority, lineHistoryEntries);
+      const aPriorityRank = getUsagePriorityRank(a, filters.usagePriority, lineHistoryEntries, today);
+      const bPriorityRank = getUsagePriorityRank(b, filters.usagePriority, lineHistoryEntries, today);
       if (aPriorityRank !== bPriorityRank) {
         return aPriorityRank - bPriorityRank;
       }
@@ -1262,8 +1268,8 @@ export function LinesPage(): ReactElement {
         case 'createdAtAsc':
           return a.createdAt.localeCompare(b.createdAt);
         case 'latestActivityAsc': {
-          const aDate = getLatestActivityDateFromEntries(findRelatedHistoryEntriesForDraft(a, lineHistoryEntries));
-          const bDate = getLatestActivityDateFromEntries(findRelatedHistoryEntriesForDraft(b, lineHistoryEntries));
+          const aDate = getLatestActivityDateFromEntries(findRelatedHistoryEntriesForDraft(a, lineHistoryEntries), today);
+          const bDate = getLatestActivityDateFromEntries(findRelatedHistoryEntriesForDraft(b, lineHistoryEntries), today);
           if (!aDate && !bDate) {
             return b.createdAt.localeCompare(a.createdAt);
           }
@@ -1291,7 +1297,7 @@ export function LinesPage(): ReactElement {
         }
       }
     });
-  }, [filteredDrafts, filters.usagePriority, lineHistoryEntries, sortKey]);
+  }, [filteredDrafts, filters.usagePriority, lineHistoryEntries, sortKey, today]);
 
   const visibleIds = useMemo(() => visibleDrafts.map((draft) => draft.id), [visibleDrafts]);
   const selectedVisibleCount = useMemo(() => visibleIds.filter((id) => selectedIds.includes(id)).length, [visibleIds, selectedIds]);
@@ -1933,8 +1939,8 @@ export function LinesPage(): ReactElement {
                   ? formatSafeExitRecommendation(draft.contractStartDate)
                   : null;
                 const relatedHistoryEntries = findRelatedHistoryEntriesForDraft(draft, lineHistoryEntries);
-                const latestActivityDate = getLatestActivityDateFromEntries(relatedHistoryEntries);
-                const usageSummary = buildUsageSummary(relatedHistoryEntries, USAGE_SUMMARY_DAYS);
+                const latestActivityDate = getLatestActivityDateFromEntries(relatedHistoryEntries, today);
+                const usageSummary = buildUsageSummary(relatedHistoryEntries, USAGE_SUMMARY_DAYS, today);
                 const shouldShowUsageSummary = isCurrentContract(draft.status);
                 const hasNoUsageActivity = !usageSummary.hasCommunication && !usageSummary.hasCall && !usageSummary.hasSms;
                 const usagePriorityMatch = filters.usagePriority !== 'all' && (

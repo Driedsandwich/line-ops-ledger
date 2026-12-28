@@ -38,3 +38,26 @@ test('loading a partially readable ledger keeps the original rows during migrati
     expect(await page.evaluate((key) => localStorage.getItem(key), storageKey)).toBe(raw);
   }
 });
+
+test('a readable line without an id still opens its history when another row is damaged', async ({ page }) => {
+  const key = 'line-ops-ledger.line-drafts';
+  const phone = '08000000001';
+  const raw = JSON.stringify([
+    { lineName: '旧台帳の回線', carrier: '日本通信', phoneNumber: phone },
+    null,
+  ]);
+  await page.goto('/');
+  await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw), { key, raw });
+
+  await page.goto('/lines');
+  const row = page.getByRole('listitem').filter({ hasText: '旧台帳の回線' });
+  const firstId = await row.evaluate((element) => element.id);
+  await page.reload();
+  await expect.soft(row).toHaveAttribute('id', firstId);
+  await row.getByRole('button', { name: '活動を記録' }).click();
+  const phoneInput = page.getByLabel('電話番号 *');
+  await expect.soft(phoneInput).toHaveValue(phone);
+  await page.reload();
+  await expect(phoneInput).toHaveValue(phone);
+  expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe(raw);
+});
