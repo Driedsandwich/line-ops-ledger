@@ -1,6 +1,7 @@
 import sampleData from '../../test-data.json';
-import { lineDraftStore, type LineDraft } from './lineDrafts';
-import { lineHistoryStore, type LineHistoryEntry } from './lineHistory';
+import { LINE_DRAFTS_STORAGE_KEY, lineDraftStore, type LineDraft } from './lineDrafts';
+import { LINE_HISTORY_STORAGE_KEY, lineHistoryStore, type LineHistoryEntry } from './lineHistory';
+import { captureLocalStorageValues } from './storage';
 
 type SampleDataBundle = {
   lineDrafts: {
@@ -66,15 +67,42 @@ function applyFixtureAdjustments(bundle: SampleDataBundle): SampleDataBundle {
   return adjusted;
 }
 
-export function importBundledSampleData(): SampleDataImportResult {
-  const bundle = applyFixtureAdjustments(sampleData as SampleDataBundle);
-  const drafts = lineDraftStore.importJson(JSON.stringify(bundle.lineDrafts));
-  const historyEntries = lineHistoryStore.importJson(JSON.stringify(bundle.lineHistory));
+function isEmptyCollection(raw: string | null): boolean {
+  if (raw === null) return true;
 
-  return {
-    drafts,
-    historyEntries,
-    draftCount: drafts.length,
-    historyCount: historyEntries.length,
-  };
+  try {
+    const value: unknown = JSON.parse(raw);
+    const items = value && typeof value === 'object' && 'items' in value ? value.items : value;
+    return Array.isArray(items) && items.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+export function importBundledSampleData(): SampleDataImportResult {
+  const keys = [LINE_DRAFTS_STORAGE_KEY, LINE_HISTORY_STORAGE_KEY];
+  if (!keys.every((key) => isEmptyCollection(window.localStorage.getItem(key)))) {
+    throw new Error('保存済みの回線または履歴があるため、確認用サンプルデータを読み込めません。');
+  }
+
+  const restore = captureLocalStorageValues(keys);
+  try {
+    const bundle = applyFixtureAdjustments(sampleData as SampleDataBundle);
+    const drafts = lineDraftStore.importJson(JSON.stringify(bundle.lineDrafts));
+    const historyEntries = lineHistoryStore.importJson(JSON.stringify(bundle.lineHistory));
+
+    return {
+      drafts,
+      historyEntries,
+      draftCount: drafts.length,
+      historyCount: historyEntries.length,
+    };
+  } catch {
+    try {
+      restore();
+    } catch {
+      throw new Error('確認用サンプルデータの読み込みに失敗し、読み込み前の保存内容に戻せませんでした。');
+    }
+    throw new Error('確認用サンプルデータの読み込みに失敗しました。');
+  }
 }

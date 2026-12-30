@@ -1,3 +1,5 @@
+import { keepUnreadableCopy } from './storage';
+
 export const LINE_HISTORY_STATUS_OPTIONS = ['利用中', '解約予定', '解約済み', 'MNP転出済み'] as const;
 export const CURRENT_LINE_HISTORY_SCHEMA_VERSION = 3;
 
@@ -52,6 +54,7 @@ type LineHistoryInput = {
 
 export type LineHistoryStore = {
   load: () => LineHistoryEntry[];
+  hasUnreadableRows: () => boolean;
   save: (entries: LineHistoryEntry[]) => void;
   exportJson: () => string;
   parseBackup: (value: unknown) => LineHistoryEntry[];
@@ -134,15 +137,14 @@ function normalizeActivityLog(input: {
   };
 }
 
-function normalizeActivityLogs(input: LegacyLineHistoryEntry): LineHistoryActivityLog[] {
-  const logsFromArray = Array.isArray(input.activityLogs)
+function normalizeActivityLogs(input: LegacyLineHistoryEntry) {
+  const logs = Array.isArray(input.activityLogs)
     ? input.activityLogs
-        .map((log) => normalizeActivityLog(log))
+        .map((log) => log && typeof log === 'object' ? normalizeActivityLog(log) : null)
         .filter((log): log is LineHistoryActivityLog => log != null)
     : [];
-
-  if (logsFromArray.length > 0) {
-    return logsFromArray;
+  if (logs.length > 0) {
+    return { logs, usesLegacyActivity: false };
   }
 
   const legacyLog = normalizeActivityLog({
@@ -151,10 +153,12 @@ function normalizeActivityLogs(input: LegacyLineHistoryEntry): LineHistoryActivi
     activityMemo: input.activityMemo,
   });
 
-  return legacyLog ? [legacyLog] : [];
+  return { logs: legacyLog ? [legacyLog] : [], usesLegacyActivity: legacyLog !== null };
 }
 
-function normalizeLineHistoryEntry(input: LegacyLineHistoryEntry): LineHistoryEntry | null {
+function normalizeLineHistoryEntry(
+  input: LegacyLineHistoryEntry,
+): { entry: LineHistoryEntry; usesLegacyActivity: boolean } | null {
   const phoneNumber = normalizePhoneNumber(input.phoneNumber);
   const carrier = String(input.carrier ?? '').trim();
   const status = isLineHistoryStatus(String(input.status ?? '')) ? (input.status as LineHistoryStatus) : null;
@@ -168,26 +172,54 @@ function normalizeLineHistoryEntry(input: LegacyLineHistoryEntry): LineHistoryEn
     return null;
   }
 
-  return {
+  const { logs, usesLegacyActivity } = normalizeActivityLogs(input);
+  const entry: LineHistoryEntry = {
     id,
     phoneNumber,
     carrier,
     status,
     contractStartDate,
     contractEndDate,
-    activityLogs: normalizeActivityLogs(input),
+    activityLogs: logs,
     memo,
     createdAt,
   };
+  return { entry, usesLegacyActivity };
 }
 
-function normalizeHistoryCollection(inputs: unknown[]): { entries: LineHistoryEntry[]; changed: boolean } {
+function isInvalidOptionalDate(value: unknown): boolean {
+  return value != null && (typeof value !== 'string' || (value.trim() !== '' && !normalizeDate(value)));
+}
+
+function hasUnreadableFields(input: LegacyLineHistoryEntry, entry: LineHistoryEntry, usesLegacyActivity: boolean): boolean {
+  const { activityLogs } = input;
+  if (typeof input.carrier !== 'string' || isInvalidOptionalDate(input.contractEndDate)) {
+    return true;
+  }
+  if (activityLogs == null || (Array.isArray(activityLogs) && activityLogs.length === 0)) {
+    return isInvalidOptionalDate(input.activityDate);
+  }
+  if (!Array.isArray(activityLogs) || activityLogs.length !== entry.activityLogs.length
+    || activityLogs.some((log) => !log || typeof log !== 'object' || Array.isArray(log) || isInvalidOptionalDate(log.activityDate))) {
+    return true;
+  }
+  if (!usesLegacyActivity) return false;
+
+  // A single blank placeholder is compatible with a recoverable legacy activity.
+  // A date on its own does not establish that the placeholder was a legacy log.
+  const [legacyLog] = entry.activityLogs;
+  return isInvalidOptionalDate(input.activityDate) || (!legacyLog.activityType && !legacyLog.activityMemo);
+}
+
+function normalizeHistoryCollection(inputs: unknown[]): { entries: LineHistoryEntry[]; changed: boolean; invalid: boolean } {
   const seenEntryIds = new Set<string>();
   const seenLogIds = new Set<string>();
+  const entriesNeedingIds: Array<{ entry: LineHistoryEntry; index: number }> = [];
   let changed = false;
+  let invalid = false;
   const entries: LineHistoryEntry[] = [];
 
-  for (const item of inputs) {
+  for (const [index, item] of inputs.entries()) {
     if (!item || typeof item !== 'object') {
       continue;
     }
@@ -203,25 +235,31 @@ function normalizeHistoryCollection(inputs: unknown[]): { entries: LineHistoryEn
     ) {
       changed = true;
     }
-    if (
-      (!rawLogs || rawLogs.length === 0)
-      && Boolean(raw.activityDate || raw.activityType || raw.activityMemo)
-    ) {
-      changed = true;
+    let normalized: ReturnType<typeof normalizeLineHistoryEntry> = null;
+    try {
+      normalized = normalizeLineHistoryEntry(item as LegacyLineHistoryEntry);
+    } catch {
+      // A missing or non-text field makes only this row unreadable, not the whole history.
     }
-
-    const normalized = normalizeLineHistoryEntry(item as LegacyLineHistoryEntry);
     if (!normalized) {
       continue;
     }
 
-    if (!rawIdValid || seenEntryIds.has(normalized.id)) {
-      normalized.id = createUniqueId(seenEntryIds);
+    const { entry, usesLegacyActivity } = normalized;
+    if (usesLegacyActivity) {
       changed = true;
     }
-    seenEntryIds.add(normalized.id);
+    if (hasUnreadableFields(item as LegacyLineHistoryEntry, entry, usesLegacyActivity)) {
+      invalid = true;
+    }
+    if (!rawIdValid || seenEntryIds.has(entry.id)) {
+      entriesNeedingIds.push({ entry, index });
+      changed = true;
+    } else {
+      seenEntryIds.add(entry.id);
+    }
 
-    normalized.activityLogs = normalized.activityLogs.map((log) => {
+    entry.activityLogs = entry.activityLogs.map((log) => {
       if (seenLogIds.has(log.id)) {
         changed = true;
         const nextLog = { ...log, id: createUniqueId(seenLogIds) };
@@ -233,10 +271,21 @@ function normalizeHistoryCollection(inputs: unknown[]): { entries: LineHistoryEn
       return log;
     });
 
-    entries.push(normalized);
+    entries.push(entry);
   }
 
-  return { entries, changed };
+  invalid ||= entries.length !== inputs.length;
+  for (const { entry, index } of entriesNeedingIds) {
+    // Reopening an unfinished edit needs the same ID when the original rows cannot be rewritten.
+    let id = invalid ? `history_recovered_${index + 1}` : createUniqueId(seenEntryIds);
+    while (seenEntryIds.has(id)) {
+      id += '_';
+    }
+    entry.id = id;
+    seenEntryIds.add(id);
+  }
+
+  return { entries, changed: changed && !invalid, invalid };
 }
 
 function getHistoryItems(value: unknown): unknown[] | null {
@@ -251,7 +300,7 @@ function getHistoryItems(value: unknown): unknown[] | null {
   return null;
 }
 
-function parseStoredEntries(raw: string | null): { entries: LineHistoryEntry[]; changed: boolean } {
+function parseStoredEntries(raw: string | null): { entries: LineHistoryEntry[]; changed: boolean; invalid: boolean } {
   if (raw) {
     try {
       const items = getHistoryItems(JSON.parse(raw));
@@ -259,11 +308,11 @@ function parseStoredEntries(raw: string | null): { entries: LineHistoryEntry[]; 
         return normalizeHistoryCollection(items);
       }
     } catch {
-      return { entries: [], changed: false };
+      // Fall through: the stored text is not JSON.
     }
   }
 
-  return { entries: [], changed: false };
+  return { entries: [], changed: false, invalid: Boolean(raw) };
 }
 
 function parseLineHistoryBackup(value: unknown): LineHistoryEntry[] {
@@ -273,23 +322,19 @@ function parseLineHistoryBackup(value: unknown): LineHistoryEntry[] {
     throw new Error('JSON バックアップの形式が不正です。');
   }
 
-  let entries: LineHistoryEntry[];
+  let collection: ReturnType<typeof normalizeHistoryCollection>;
   try {
-    ({ entries } = normalizeHistoryCollection(items));
+    collection = normalizeHistoryCollection(items);
   } catch {
     throw new Error('JSON バックアップの形式が不正です。');
   }
-  if (entries.length !== items.length) {
+  if (collection.invalid) {
     throw new Error('JSON バックアップの形式が不正です。');
   }
+  const { entries } = collection;
   const invalidRow = entries.some((entry, index) => {
     const item = items[index] as LegacyLineHistoryEntry;
-    const logs = item.activityLogs;
-    const looksLikeLedgerRow = 'lineName' in item && !Array.isArray(logs) && entry.activityLogs.length === 0;
-    return looksLikeLedgerRow || (logs != null && (
-      !Array.isArray(logs) || logs.some((log) => !log || typeof log !== 'object')
-      || (logs.length > 0 && logs.length !== entry.activityLogs.length)
-    ));
+    return 'lineName' in item && !Array.isArray(item.activityLogs) && entry.activityLogs.length === 0;
   });
   if (invalidRow) {
     throw new Error('JSON バックアップの形式が不正です。');
@@ -329,7 +374,7 @@ export function createLineHistoryEntry(input: LineHistoryInput): LineHistoryEntr
     throw new Error('INVALID_LINE_HISTORY_ENTRY');
   }
 
-  return next;
+  return next.entry;
 }
 
 export const lineHistoryStore: LineHistoryStore = {
@@ -345,7 +390,15 @@ export const lineHistoryStore: LineHistoryStore = {
     return parsed.entries;
   },
 
+  hasUnreadableRows(): boolean {
+    return parseStoredEntries(window.localStorage.getItem(STORAGE_KEY)).invalid;
+  },
+
   save(entries: LineHistoryEntry[]): void {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw && parseStoredEntries(raw).invalid) {
+      keepUnreadableCopy(STORAGE_KEY, raw);
+    }
     saveEntries(entries);
   },
 

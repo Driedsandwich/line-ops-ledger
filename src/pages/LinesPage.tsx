@@ -3,8 +3,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   BENEFIT_TYPE_OPTIONS,
   createLineDraft,
+  CURRENT_LINE_DRAFT_SCHEMA_VERSION,
   DEFAULT_LINE_TYPE,
   FIBER_TRANSFER_TYPE_OPTIONS,
+  LINE_DRAFTS_STORAGE_KEY,
   lineDraftStore,
   LINE_STATUS_OPTIONS,
   LINE_TYPE_OPTIONS,
@@ -47,6 +49,7 @@ import {
   loadCustomActivityTypes,
 } from '../lib/activityTypeSettings';
 import { importBundledSampleData } from '../lib/sampleData';
+import { useLedgerRows } from '../lib/useLedgerRows';
 import { useLocalToday } from '../lib/useLocalToday';
 
 type BenefitFormState = {
@@ -687,7 +690,11 @@ function getDeadlineStatus(value: string): DeadlineStatus {
 export function LinesPage(): ReactElement {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const [drafts, setDrafts] = useState<LineDraft[]>(() => lineDraftStore.load());
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [hasUnreadableRows] = useState(() => lineDraftStore.getInfo().format === 'invalid-data');
+  const [drafts, setDrafts, saveDrafts] = useLedgerRows(
+    LINE_DRAFTS_STORAGE_KEY, lineDraftStore, setErrorMessage, CURRENT_LINE_DRAFT_SCHEMA_VERSION, true,
+  );
   const [lineHistoryEntries, setLineHistoryEntries] = useState<LineHistoryEntry[]>(() => lineHistoryStore.load());
   const [filters, setFilters] = useState<FilterState>(initialFilterState);
   const [sortKey, setSortKey] = useState<SortKey>(() => parseSortKeyParam(new URLSearchParams(window.location.search).get('sort')));
@@ -696,7 +703,6 @@ export function LinesPage(): ReactElement {
   const [form, setForm] = useState<FormState>(initialFormState);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [undoState, setUndoState] = useState<UndoState | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const openDraftId = searchParams.get('openDraft');
   const focusSection = searchParams.get('focusSection');
@@ -727,19 +733,19 @@ export function LinesPage(): ReactElement {
       setUndoState(null);
       setErrorMessage(null);
       setSuccessMessage(`確認用サンプルデータを読み込みました（主台帳 ${result.draftCount} 件 / 履歴 ${result.historyCount} 件）。`);
-    } catch {
+    } catch (error) {
       setSuccessMessage(null);
-      setErrorMessage('確認用サンプルデータの読み込みに失敗しました。');
+      setErrorMessage(error instanceof Error ? error.message : '確認用サンプルデータの読み込みに失敗しました。');
     }
   }
 
-  function persist(nextDrafts: LineDraft[], options?: { previousDrafts?: LineDraft[]; undoLabel?: string }): void {
-    setDrafts(nextDrafts);
-    lineDraftStore.save(nextDrafts);
+  function persist(nextDrafts: LineDraft[], options?: { previousDrafts?: LineDraft[]; undoLabel?: string }): boolean {
+    if (!saveDrafts(nextDrafts)) return false;
 
     if (options?.previousDrafts && options.undoLabel) {
       setUndoState({ drafts: options.previousDrafts, label: options.undoLabel });
     }
+    return true;
   }
 
   function updateField<K extends keyof FormState>(key: K, value: FormState[K]): void {
@@ -1055,8 +1061,8 @@ export function LinesPage(): ReactElement {
       return;
     }
 
-    setDrafts(undoState.drafts);
-    lineDraftStore.save(undoState.drafts);
+    resetMessages();
+    if (!saveDrafts(undoState.drafts)) return;
     setUndoState(null);
     setEditingId(null);
     setSelectedIds([]);
@@ -1077,10 +1083,10 @@ export function LinesPage(): ReactElement {
 
     if (editingId) {
       const nextDrafts = drafts.map((draft) => (draft.id === editingId ? updateLineDraft(draft, validated) : draft));
-      persist(nextDrafts, {
+      if (!persist(nextDrafts, {
         previousDrafts: drafts,
         undoLabel: '回線更新',
-      });
+      })) return;
       setSuccessMessage('回線を更新しました。');
       resetForm();
       return;
@@ -1088,10 +1094,10 @@ export function LinesPage(): ReactElement {
 
     const nextDraft = createLineDraft(validated);
     const nextDrafts = [nextDraft, ...drafts];
-    persist(nextDrafts, {
+    if (!persist(nextDrafts, {
       previousDrafts: drafts,
       undoLabel: '回線追加',
-    });
+    })) return;
     setSuccessMessage('回線を追加しました。');
     resetForm();
   }
@@ -1112,10 +1118,10 @@ export function LinesPage(): ReactElement {
   function handleDelete(draftId: string): void {
     resetMessages();
     const nextDrafts = drafts.filter((draft) => draft.id !== draftId);
-    persist(nextDrafts, {
+    if (!persist(nextDrafts, {
       previousDrafts: drafts,
       undoLabel: '回線削除',
-    });
+    })) return;
 
     setSelectedIds((current) => current.filter((id) => id !== draftId));
     setExpandedIds((current) => current.filter((id) => id !== draftId));
@@ -1334,10 +1340,10 @@ export function LinesPage(): ReactElement {
         : draft,
     );
 
-    persist(nextDrafts, {
+    if (!persist(nextDrafts, {
       previousDrafts: drafts,
       undoLabel: '一括ステータス変更',
-    });
+    })) return;
     setSuccessMessage(`${selectedIds.length}件の契約状態を更新しました。`);
   }
 
@@ -1350,18 +1356,14 @@ export function LinesPage(): ReactElement {
     resetMessages();
 
     const nextDrafts = drafts.filter((draft) => !selectedIds.includes(draft.id));
-    persist(nextDrafts, {
+    if (!persist(nextDrafts, {
       previousDrafts: drafts,
       undoLabel: '一括削除',
-    });
+    })) return;
     setSuccessMessage(`${selectedIds.length}件の回線を削除しました。`);
     setSelectedIds([]);
     setExpandedIds([]);
   }
-
-  useEffect(() => {
-    lineDraftStore.ensureCurrentVersion();
-  }, []);
 
   useEffect(() => {
     setFilters((current) => ({
@@ -1467,6 +1469,8 @@ export function LinesPage(): ReactElement {
             </div>
           </div>
 
+          {hasUnreadableRows ? <p className="notice notice--warn">読み取れない行があるため、読める行だけを表示しています。元のデータは消えません。設定の「ストレージ」から保存できます。</p> : null}
+          {isFormCollapsed && errorMessage ? <p className="notice notice--warn">{errorMessage}</p> : null}
           {isFormCollapsed ? (
             <p className="muted">登録済み回線があるためフォームを折りたたんでいます。追加や編集時に開いてください。</p>
           ) : (

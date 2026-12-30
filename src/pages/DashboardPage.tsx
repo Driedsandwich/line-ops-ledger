@@ -519,8 +519,7 @@ function buildUsageAlertItems(
         return 1;
       }
       return a.usageSummary.lastActivityDate.localeCompare(b.usageSummary.lastActivityDate);
-    })
-    .slice(0, 5);
+    });
 }
 
 function buildSummary(
@@ -643,8 +642,7 @@ function buildSummary(
       }
       return [{ draft, daysUntilEnd }];
     })
-    .sort((a, b) => a.daysUntilEnd - b.daysUntilEnd)
-    .slice(0, 5);
+    .sort((a, b) => a.daysUntilEnd - b.daysUntilEnd);
 
   const plannedActions = drafts
     .filter((draft) => (draft.status === '利用中' || draft.status === '解約予定') && draft.plannedExitDate)
@@ -1106,9 +1104,9 @@ export function DashboardPage(): ReactElement {
       setHistoryEntries(result.historyEntries);
       setErrorMessage(null);
       setSuccessMessage(`確認用サンプルデータを読み込みました（主台帳 ${result.draftCount} 件 / 履歴 ${result.historyCount} 件）。`);
-    } catch {
+    } catch (error) {
       setSuccessMessage(null);
-      setErrorMessage('確認用サンプルデータの読み込みに失敗しました。');
+      setErrorMessage(error instanceof Error ? error.message : '確認用サンプルデータの読み込みに失敗しました。');
     }
   }
 
