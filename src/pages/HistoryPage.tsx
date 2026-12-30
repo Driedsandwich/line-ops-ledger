@@ -1,9 +1,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { lineDraftStore, normalizePhoneNumber, type LineDraft } from '../lib/lineDrafts';
+import {
+  CURRENT_LINE_DRAFT_SCHEMA_VERSION, LINE_DRAFTS_STORAGE_KEY, lineDraftStore, normalizePhoneNumber, type LineDraft,
+} from '../lib/lineDrafts';
 import { buildLineEventFeed, groupLineEventsByMonth, type LineEvent, type LineEventMonthGroup } from '../lib/lineEvents';
 import {
   createLineHistoryEntry,
+  CURRENT_LINE_HISTORY_SCHEMA_VERSION,
+  LINE_HISTORY_STORAGE_KEY,
   lineHistoryStore,
   LINE_HISTORY_STATUS_OPTIONS,
   type LineHistoryActivityLog,
@@ -19,6 +23,7 @@ import { loadHiddenActivityMemoTemplates, saveHiddenActivityMemoTemplates } from
 import { clearHistoryFormDraft, loadHistoryFormDraft, saveHistoryFormDraft } from '../lib/historyFormDraft';
 import { loadPinnedActivityMemoTemplates, savePinnedActivityMemoTemplates } from '../lib/pinnedActivityMemoTemplates';
 import { importBundledSampleData } from '../lib/sampleData';
+import { useLedgerRows } from '../lib/useLedgerRows';
 import { useLocalToday } from '../lib/useLocalToday';
 
 // ---------------------------------------------------------------------------
@@ -709,7 +714,7 @@ function toLineHistoryFormState(entry: LineHistoryEntry): LineHistoryFormState {
 // Initial state
 // ---------------------------------------------------------------------------
 
-const initialLineHistoryFormState: LineHistoryFormState = {
+const initialLineHistoryFormState = (): LineHistoryFormState => ({
   phoneNumber: '',
   carrier: '',
   status: '利用中',
@@ -717,7 +722,7 @@ const initialLineHistoryFormState: LineHistoryFormState = {
   contractEndDate: '',
   activityLogs: [createActivityLogFormState()],
   memo: '',
-};
+});
 
 function isLineHistoryFormEmpty(form: LineHistoryFormState): boolean {
   return (
@@ -741,8 +746,14 @@ export function HistoryPage(): ReactElement {
   const restoredHistoryFormDraft = useMemo(() => loadHistoryFormDraft(), []);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const [drafts, setDrafts] = useState<LineDraft[]>(() => lineDraftStore.load());
-  const [lineHistoryEntries, setLineHistoryEntries] = useState<LineHistoryEntry[]>(() => lineHistoryStore.load());
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [hasUnreadableRows] = useState(() => lineHistoryStore.hasUnreadableRows());
+  const [drafts, setDrafts, saveDrafts] = useLedgerRows(
+    LINE_DRAFTS_STORAGE_KEY, lineDraftStore, setErrorMessage, CURRENT_LINE_DRAFT_SCHEMA_VERSION,
+  );
+  const [lineHistoryEntries, setLineHistoryEntries, persistLineHistory] = useLedgerRows(
+    LINE_HISTORY_STORAGE_KEY, lineHistoryStore, setErrorMessage, CURRENT_LINE_HISTORY_SCHEMA_VERSION,
+  );
   const [lineHistoryForm, setLineHistoryForm] = useState<LineHistoryFormState>(() =>
     restoredHistoryFormDraft
       ? {
@@ -757,7 +768,7 @@ export function HistoryPage(): ReactElement {
               : [createActivityLogFormState()],
           memo: restoredHistoryFormDraft.memo,
         }
-      : initialLineHistoryFormState,
+      : initialLineHistoryFormState(),
   );
   const [editingHistoryId, setEditingHistoryId] = useState<string | null>(() => restoredHistoryFormDraft?.editingHistoryId ?? null);
   const [showRestoredDraftActions, setShowRestoredDraftActions] = useState(false);
@@ -767,7 +778,6 @@ export function HistoryPage(): ReactElement {
   const [timelineWindow, setTimelineWindow] = useState<TimelineWindowKey>('6m');
   const [timelineViewMode, setTimelineViewMode] = useState<TimelineViewMode>('all');
   const [timelinePhoneFilter, setTimelinePhoneFilter] = useState<string[] | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [draftSaveFailed, setDraftSaveFailed] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [reviewSuggest, setReviewSuggest] = useState<{ draftId: string; draftName: string; suggestedDate: string } | null>(null);
@@ -993,9 +1003,9 @@ export function HistoryPage(): ReactElement {
       setPinnedActivityMemoTemplates(loadPinnedActivityMemoTemplates());
       setErrorMessage(null);
       setSuccessMessage(`確認用サンプルデータを読み込みました（主台帳 ${result.draftCount} 件 / 履歴 ${result.historyCount} 件）。`);
-    } catch {
+    } catch (error) {
       setSuccessMessage(null);
-      setErrorMessage('確認用サンプルデータの読み込みに失敗しました。');
+      setErrorMessage(error instanceof Error ? error.message : '確認用サンプルデータの読み込みに失敗しました。');
     }
   }
 
@@ -1247,11 +1257,6 @@ export function HistoryPage(): ReactElement {
     setSuccessMessage('活動メモ候補の管理状態を初期化しました。');
   }
 
-  function persistLineHistory(nextEntries: LineHistoryEntry[]): void {
-    setLineHistoryEntries(nextEntries);
-    lineHistoryStore.save(nextEntries);
-  }
-
   function applyQuickActivityTarget(target: LineDraft): void {
     setShowRestoredDraftActions(false);
     setEditingHistoryId(null);
@@ -1311,7 +1316,7 @@ export function HistoryPage(): ReactElement {
   function resetLineHistoryForm(): void {
     autoFilledQuickActivityRef.current = false;
     clearHistoryFormDraft();
-    setLineHistoryForm(initialLineHistoryFormState);
+    setLineHistoryForm(initialLineHistoryFormState());
     setEditingHistoryId(null);
     setShowRestoredDraftActions(false);
     setPendingQuickActivityDraft(null);
@@ -1376,7 +1381,7 @@ export function HistoryPage(): ReactElement {
             : entry,
         );
 
-        persistLineHistory(nextEntries);
+        if (!persistLineHistory(nextEntries)) return;
         resetLineHistoryForm();
         setSuccessMessage('契約履歴を更新しました。');
         return;
@@ -1392,7 +1397,7 @@ export function HistoryPage(): ReactElement {
         memo: lineHistoryForm.memo,
       });
 
-      persistLineHistory([nextEntry, ...lineHistoryEntries]);
+      if (!persistLineHistory([nextEntry, ...lineHistoryEntries])) return;
       resetLineHistoryForm();
       setSuccessMessage('契約履歴を保存しました。');
 
@@ -1403,9 +1408,7 @@ export function HistoryPage(): ReactElement {
         .sort();
       const latestActivityDate = sortedDates.length > 0 ? sortedDates[sortedDates.length - 1] : undefined;
       if (latestActivityDate) {
-        const relatedDraft = drafts.find(
-          (d) => d.phoneNumber === lineHistoryForm.phoneNumber || (d.last4 && d.last4 === lineHistoryForm.phoneNumber.slice(-4)),
-        );
+        const relatedDraft = findRelatedDrafts(nextEntry, drafts)[0];
         if (relatedDraft) {
           const base = new Date(`${latestActivityDate}T00:00:00`);
           base.setDate(base.getDate() + notificationSettings.reviewIntervalDays);
@@ -1423,7 +1426,9 @@ export function HistoryPage(): ReactElement {
     const target = drafts.find((d) => d.id === reviewSuggest.draftId);
     if (!target) return;
     const updated = updateLineDraft(target, { ...target, nextReviewDate: reviewSuggest.suggestedDate });
-    lineDraftStore.save(drafts.map((d) => (d.id === updated.id ? updated : d)));
+    setSuccessMessage(null);
+    setErrorMessage(null);
+    if (!saveDrafts(drafts.map((d) => (d.id === updated.id ? updated : d)))) return;
     setReviewSuggest(null);
     setSuccessMessage(`「${reviewSuggest.draftName}」の次回確認日を ${reviewSuggest.suggestedDate} に更新しました。`);
   }
@@ -1439,7 +1444,7 @@ export function HistoryPage(): ReactElement {
   function handleDeleteLineHistory(entryId: string): void {
     resetMessages();
     const nextEntries = lineHistoryEntries.filter((entry) => entry.id !== entryId);
-    persistLineHistory(nextEntries);
+    if (!persistLineHistory(nextEntries)) return;
     if (editingHistoryId === entryId) resetLineHistoryForm();
     setSuccessMessage('契約履歴を削除しました。');
   }
@@ -1872,6 +1877,7 @@ export function HistoryPage(): ReactElement {
                 履歴入力の下書きを保存できませんでした。画面を閉じると、保存できなかった入力は失われます。
               </p>
             ) : null}
+            {hasUnreadableRows ? <p className="notice notice--warn field--full">読み取れない行があるため、読める行だけを表示しています。元のデータは消えません。設定の「ストレージ」から保存できます。</p> : null}
             {errorMessage ? <p className="notice notice--warn field--full">{errorMessage}</p> : null}
             {successMessage ? (
               <div className="notice field--full">

@@ -32,6 +32,7 @@ import {
 import {
   captureLocalStorageValues,
   readStoragePersistenceState,
+  readUnreadableCopies,
   requestPersistentStorage,
   type StoragePersistenceState,
 } from '../lib/storage';
@@ -236,6 +237,27 @@ export function SettingsPage({ section }: { section: SettingsSectionKey }): Reac
     await refresh();
   }
 
+  function readUnreadableData(): Record<string, string> {
+    const data: Record<string, string> = {
+      ...readUnreadableCopies(LINE_DRAFTS_STORAGE_KEY),
+      ...readUnreadableCopies(LINE_HISTORY_STORAGE_KEY),
+    };
+    const drafts = window.localStorage.getItem(LINE_DRAFTS_STORAGE_KEY);
+    if (drafts && lineDraftStore.getInfo().format === 'invalid-data') data[LINE_DRAFTS_STORAGE_KEY] = drafts;
+    const history = window.localStorage.getItem(LINE_HISTORY_STORAGE_KEY);
+    if (history && lineHistoryStore.hasUnreadableRows()) data[LINE_HISTORY_STORAGE_KEY] = history;
+    return data;
+  }
+
+  function handleExportUnreadable(): void {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(readUnreadableData(), null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'line-ops-ledger-unreadable-data.json';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   function handleExportBackup(): void {
     try {
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -286,7 +308,7 @@ export function SettingsPage({ section }: { section: SettingsSectionKey }): Reac
         }
         const importedHistory = lineHistoryStore.parseBackup(combined.lineHistory);
         const importedDrafts = lineDraftStore.importJson(JSON.stringify(combined.lineDrafts));
-        lineHistoryStore.save(importedHistory);
+        lineHistoryStore.importJson(JSON.stringify(importedHistory));
         const importedActivityMemoPreferences = importActivityMemoPreferencesBackup(combined.activityMemoPreferences);
         const importedCustomActivityTypes = importCustomActivityTypesBackup(combined.customActivityTypes);
         restorePreviousValues = undefined;
@@ -467,6 +489,18 @@ export function SettingsPage({ section }: { section: SettingsSectionKey }): Reac
           <p className="muted">
             読み込める旧配列形式の保存データは、この画面を開いた時点で現行の versioned envelope へ読み替えます。不正な行や特典を含む場合は、元の保存内容を保持します。
           </p>
+          {Object.keys(readUnreadableData()).length > 0 ? (
+            <>
+              <p className="notice notice--warn">
+                読み取れない行を含む元のデータがあります。通常のバックアップには入りません。ファイルに保存できます。
+              </p>
+              <div className="button-row">
+                <button type="button" className="button" onClick={handleExportUnreadable}>
+                  元のデータを保存
+                </button>
+              </div>
+            </>
+          ) : null}
         </article>
         ) : null}
 

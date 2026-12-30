@@ -1,3 +1,5 @@
+import { keepUnreadableCopy } from './storage';
+
 export const LINE_STATUS_OPTIONS = ['利用中', '解約予定', '解約済み', 'MNP転出済み'] as const;
 export const LINE_TYPE_OPTIONS = ['音声SIM', 'データSIM', 'ホームルーター', '光回線', '未分類'] as const;
 export const PLANNED_EXIT_TYPE_OPTIONS = ['MNP転出', '解約', '未定'] as const;
@@ -212,9 +214,14 @@ function normalizeDraftCollection(inputs: unknown[]): { drafts: LineDraft[]; cha
       changed = true;
     }
 
-    const normalized = normalizeLineDraft(
-      item as Partial<LineDraft> & { lineName: string; carrier: string },
-    );
+    let normalized: LineDraft | null = null;
+    try {
+      normalized = normalizeLineDraft(
+        item as Partial<LineDraft> & { lineName: string; carrier: string },
+      );
+    } catch {
+      // A missing or non-text field makes only this row unreadable, not the whole ledger.
+    }
     if (!normalized) {
       continue;
     }
@@ -243,8 +250,15 @@ function normalizeDraftCollection(inputs: unknown[]): { drafts: LineDraft[]; cha
   }
 
   const invalid = drafts.length !== inputs.length || drafts.some((draft, index) => {
-    const { benefits } = inputs[index] as Partial<LineDraft>;
-    return benefits != null && (!Array.isArray(benefits) || benefits.length !== draft.benefits.length);
+    const raw = inputs[index] as Partial<LineDraft>;
+    const dates = [
+      raw.contractStartDate, raw.contractEndDate, raw.plannedExitDate,
+      raw.mnpReservationExpiry, raw.freeOptionDeadline, raw.nextReviewDate,
+    ];
+    if (dates.some((value) => value != null && (typeof value !== 'string' || (value.trim() && !normalizeReviewDate(value))))) {
+      return true;
+    }
+    return raw.benefits != null && (!Array.isArray(raw.benefits) || raw.benefits.length !== draft.benefits.length);
   });
   for (const { draft, index } of draftsNeedingIds) {
     // Damaged data stays in storage, so its readable rows need the same IDs on every load.
@@ -412,6 +426,10 @@ function normalizeLineDraft(input: NormalizableLineDraftInput): LineDraft | null
 }
 
 function normalizeBenefitRecord(input: BenefitRecordInput | BenefitRecord): BenefitRecord | null {
+  if (input.receivedFlag != null && typeof input.receivedFlag !== 'boolean') {
+    return null;
+  }
+
   const amountRaw = input.amount ?? null;
   const amountInputProvided = amountRaw != null && String(amountRaw).trim() !== '';
   const amount = normalizeMonthlyCost(amountRaw);
@@ -566,6 +584,10 @@ class LocalStorageLineDraftStore implements LineDraftStore {
   }
 
   save(drafts: LineDraft[]): void {
+    const raw = readRawStorage();
+    if (raw !== null && parseStoredDrafts(raw).info.format === 'invalid-data') {
+      keepUnreadableCopy(STORAGE_KEY, raw);
+    }
     writeEnvelope(drafts);
   }
 

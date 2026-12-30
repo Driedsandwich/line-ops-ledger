@@ -44,7 +44,8 @@ export function calculateElapsedMonths(contractStartDate: string, today: Date = 
 
   let months = (todayNormalized.getFullYear() - startNormalized.getFullYear()) * 12
     + (todayNormalized.getMonth() - startNormalized.getMonth());
-  if (todayNormalized.getDate() < startNormalized.getDate()) {
+  const isMonthEnd = new Date(todayNormalized.getFullYear(), todayNormalized.getMonth() + 1, 0).getDate() === todayNormalized.getDate();
+  if (todayNormalized.getDate() < startNormalized.getDate() && !isMonthEnd) {
     months -= 1;
   }
 
@@ -69,7 +70,12 @@ export function calculateFiberDebtClearDate(contractStartDate: string, fiberCons
   }
 
   const result = new Date(startDate);
+  const day = result.getDate();
   result.setMonth(result.getMonth() + fiberConstructionFeeMonths);
+  if (result.getDate() !== day) {
+    // The target month has no such day (1/31 + 1 month): use its last day instead of spilling over.
+    result.setDate(0);
+  }
   return Number.isNaN(result.getTime()) ? null : result;
 }
 

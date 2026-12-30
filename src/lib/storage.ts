@@ -103,3 +103,24 @@ export function captureLocalStorageValues(keys: readonly string[]): () => void {
     }
   };
 }
+
+const UNREADABLE_COPY_MARK = '.unreadable-copy-';
+
+/** Keep the stored text before a save drops rows that this version cannot read. */
+export function keepUnreadableCopy(key: string, raw: string): void {
+  const storage = window.localStorage;
+  if (Object.values(readUnreadableCopies(key)).includes(raw)) return;
+  let copyKey = `${key}${UNREADABLE_COPY_MARK}${new Date().toISOString()}`;
+  while (storage.getItem(copyKey) !== null) copyKey += '_';
+  storage.setItem(copyKey, raw);
+}
+
+export function readUnreadableCopies(key: string): Record<string, string> {
+  const storage = window.localStorage;
+  const copies: Record<string, string> = {};
+  for (let index = 0; index < storage.length; index++) {
+    const name = storage.key(index);
+    if (name?.startsWith(`${key}${UNREADABLE_COPY_MARK}`)) copies[name] = storage.getItem(name) ?? '';
+  }
+  return copies;
+}

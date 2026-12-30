@@ -25,6 +25,8 @@
   - PR #252〜#260 で通知理由 filter、dashboard 期限系リンク、通知有効/無効反映、通知期限 window 変更、理由別表示行一致、sort URL 同期、0件境界、契約中 filter drilldown を追加。
   - PR #261 / #263 / #265 / #267 / #269 で Dashboard 費用/特典 CTA、月額費用 CTA、History の特典 / MNP drilldown、通知無効時の通知理由 query 境界を追加。
 - 直近の追加確認:
+  - 保存競合・容量不足・読み込めないバックアップで記録を失う経路を回帰試験に追加。実績不足・契約終了警告の集計と、履歴保存後の次回確認日・活動ログを確認。
+  - 保存形式の移行後も次回確認日を更新できることと、旧形式の活動ログおよび編集中の履歴を再開できることを回帰試験で確認。
   - 復元後の `/lines` 表示件数と `活動を記録` 導線、通知期限 window 変更後と通知無効化後の reload 同期を追加。
   - `reviewIntervalDays` の History サジェスト反映、History / 特典受領日 / Dashboard の today 由来日付ローカル化を追加。
   - 不正な通知理由 query fallback、復元後の複合 URL 導線、復元後の光回線 focus URL 導線を追加。
